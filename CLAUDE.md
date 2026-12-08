@@ -63,9 +63,7 @@ The browser uploads directly to a private MinIO quarantine bucket → Postgres o
 
 | File | Purpose |
 |---|---|
-| `docker-compose.dev.yml` | Infrastructure only, for running the backend from IDE or `mvnw` |
-| `docker-compose.chat-lab.yml` | Full isolated localhost/LAN stack (`name: csv-chat-lab`) with Caddy HTTPS on :8443 and Spring profile `chat-lab` |
-| `docker-compose.tunnel.yml` | Overlay applied **after** `docker-compose.chat-lab.yml` to expose via Cloudflare Tunnel |
-| `docker-compose.prod.yml` + `deploy.sh` | Homelab production pulling GHCR images with `.env.prod` and `proxy_net` |
+| `docker-compose.dev.yml` | Infrastructure only (Postgres, Redis, MinIO, Elasticsearch), for running the backend from IDE or `mvnw` |
+| `deploy/docker-compose.aws.yml` | Production stack on EC2 (planned, see `plans/261208-0933-aws-prod-cicd-pipeline/`) |
 
-Never run `docker compose ... down -v` on the lab (holds lab data). Secret files (`.env*`, `ops/chat-lab/lab.env`, `ops/cloudflare/tunnel-token.secret`) are git-ignored.
+`deploy/sql/enable-durable-chat.sql` turns on `chat_rollout` for a fresh empty database. Secret files (`.env*`) are git-ignored.

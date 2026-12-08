@@ -11,9 +11,9 @@ Gộp toàn bộ mã nguồn về 1 GitHub Monorepo duy nhất và xử lý 3 đ
 
 ## Requirements
 
-- [ ] Thư mục gốc trở thành 1 Git Monorepo thống nhất (`backend/`, `frontend/`, `deploy/`, `.github/`), không còn nested `.git` bên trong `backend/` gây lỗi submodule khi push.
-- [ ] Frontend kết nối được WebSocket STOMP sang `wss://api.hungnm.id.vn/ws` khi FE chạy ở `https://chosinhvien.hungnm.id.vn` (không còn hardcode `window.location.origin` trong `RealtimeSession.ts`).
-- [ ] Docker image Backend có sẵn `ffmpeg` cho xử lý video trong Media Pipeline và cấu hình `application-prod.yml` hỗ trợ AWS S3 (`ap-southeast-1`), RabbitMQ, Elasticsearch, ClamAV và Coturn qua biến môi trường.
+- [x] Thư mục gốc trở thành 1 Git Monorepo thống nhất (`backend/`, `frontend/`, `deploy/`, `.github/`), không còn nested `.git` bên trong `backend/` gây lỗi submodule khi push.
+- [x] Frontend kết nối được WebSocket STOMP sang `wss://api.hungnm.id.vn/ws` khi FE chạy ở `https://chosinhvien.hungnm.id.vn` (không còn hardcode `window.location.origin` trong `RealtimeSession.ts`).
+- [x] Docker image Backend có sẵn `ffmpeg` cho xử lý video trong Media Pipeline và cấu hình `application-prod.yml` hỗ trợ AWS S3 (`ap-southeast-1`), RabbitMQ, Elasticsearch, ClamAV và Coturn qua biến môi trường.
 
 ## Files to Create / Modify
 
@@ -49,13 +49,13 @@ Gộp toàn bộ mã nguồn về 1 GitHub Monorepo duy nhất và xử lý 3 đ
 
 ## Todo
 
-- [ ] Cập nhật `frontend/src/service/chat/RealtimeSession.ts` hỗ trợ cross-subdomain WebSocket origin
-- [ ] Tạo `frontend/public/_redirects` cho Cloudflare Pages SPA fallback
-- [ ] Cập nhật `MinioConfig.java` hỗ trợ `minio.region` và `minio.auto-create-bucket`
-- [ ] Cập nhật `application-prod.yml` đủ cấu hình S3, ES, RabbitMQ, ClamAV, Coturn
-- [ ] Bổ sung `ffmpeg` vào `backend/Dockerfile`
-- [ ] Chạy `cd backend && ./mvnw compile -B` và `cd frontend && npm run lint && npm run build`
-- [ ] Gộp git Monorepo sạch, quét secret trước khi push lên GitHub
+- [x] Cập nhật `frontend/src/service/chat/RealtimeSession.ts` hỗ trợ cross-subdomain WebSocket origin
+- [x] Tạo `frontend/public/_redirects` cho Cloudflare Pages SPA fallback
+- [x] Cập nhật `MinioConfig.java` hỗ trợ `minio.region` và `minio.auto-create-bucket`
+- [x] Cập nhật `application-prod.yml` đủ cấu hình S3, ES, RabbitMQ, ClamAV, Coturn
+- [x] Bổ sung `ffmpeg` vào `backend/Dockerfile`
+- [x] Chạy `cd backend && ./mvnw compile -B` và `cd frontend && npm run lint && npm run build`
+- [x] Gộp git Monorepo sạch, quét secret trước khi push lên GitHub
 
 ## Success Criteria
 
