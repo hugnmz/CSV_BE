@@ -1,0 +1,151 @@
+# Linux Docker Engine, isolated volumes and explicit localhost service ports.
+# All secrets are required, never reuse the homelab/prod compose database.
+name: csv-chat-lab
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: csv_chat_lab
+      POSTGRES_USER: csv_lab
+      POSTGRES_PASSWORD: ${CHAT_LAB_DB_PASSWORD:?Generate ops/chat-lab/lab.env}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U csv_lab -d csv_chat_lab"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:56379:6379"]
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  minio:
+    build:
+      context: ./ops/chat-lab
+      dockerfile: minio.Dockerfile
+    platform: linux/amd64
+    environment:
+      MINIO_ROOT_USER: csv_lab
+      MINIO_ROOT_PASSWORD: ${CHAT_LAB_MINIO_PASSWORD:?Generate ops/chat-lab/lab.env}
+    command: server /data --console-address :9001
+    ports: ["127.0.0.1:59020:9000", "127.0.0.1:59021:9001"]
+    volumes: ["minio:/data"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  scanner:
+    image: clamav/clamav:1.5.4
+    ports: ["127.0.0.1:53320:3310"]
+    volumes: ["clamav:/var/lib/clamav"]
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 60
+      start_period: 120s
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports: ["127.0.0.1:59200:9200"]
+    volumes: ["elasticsearch:/usr/share/elasticsearch/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  rabbitmq:
+    image: rabbitmq:3.13-alpine
+    ports: ["127.0.0.1:55672:5672"]
+    volumes: ["rabbitmq:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+  backend:
+    build: ./backend
+    network_mode: host
+    environment:
+      SPRING_PROFILES_ACTIVE: chat-lab
+      CHAT_LAB_HOST: ${CHAT_LAB_HOST:-localhost}
+      CHAT_LAB_DB_PASSWORD: ${CHAT_LAB_DB_PASSWORD:?Generate ops/chat-lab/lab.env}
+      CHAT_LAB_MINIO_PASSWORD: ${CHAT_LAB_MINIO_PASSWORD:?Generate ops/chat-lab/lab.env}
+      CHAT_LAB_JWT_SECRET: ${CHAT_LAB_JWT_SECRET:?Generate ops/chat-lab/lab.env}
+      CHAT_TURN_URLS: ${CHAT_TURN_URLS:-}
+      CHAT_TURN_SHARED_SECRET: ${CHAT_TURN_SHARED_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Fill OAuth client ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Fill OAuth client secret}
+      CHAT_LAB_DURABLE_ENABLED: ${CHAT_LAB_DURABLE_ENABLED:-false}
+      CHAT_LAB_PEER_ENABLED: ${CHAT_LAB_PEER_ENABLED:-false}
+      CHAT_LAB_ATTACHMENTS_ENABLED: ${CHAT_LAB_ATTACHMENTS_ENABLED:-false}
+      MEDIA_UPLOAD_ENABLED: ${MEDIA_UPLOAD_ENABLED:-true}
+      MEDIA_WORKER_ENABLED: ${MEDIA_WORKER_ENABLED:-true}
+      MEDIA_QUARANTINE_BUCKET: lab-media-quarantine
+      MEDIA_PUBLIC_BUCKET: lab-listing-images
+      MEDIA_PRIVATE_BUCKET: lab-chat-private
+      MEDIA_MINIO_ENDPOINT: http://127.0.0.1:59020
+      MEDIA_MINIO_PUBLIC_ENDPOINT: https://${CHAT_LAB_HOST:-localhost}:8443
+      MEDIA_MINIO_ACCESS_KEY: csv_lab
+      MEDIA_MINIO_SECRET_KEY: ${CHAT_LAB_MINIO_PASSWORD:?Generate ops/chat-lab/lab.env}
+      MEDIA_SCANNER_HOST: 127.0.0.1
+      MEDIA_SCANNER_PORT: "53320"
+      SPRING_RABBITMQ_HOST: 127.0.0.1
+      SPRING_RABBITMQ_PORT: "55672"
+      SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE: correlated
+      SPRING_RABBITMQ_PUBLISHER_RETURNS: "true"
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      minio: {condition: service_healthy}
+      scanner: {condition: service_healthy}
+      elasticsearch: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18099/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: /api/v1
+        VITE_MEDIA_PIPELINE_ENABLED: ${MEDIA_UPLOAD_ENABLED:-true}
+    network_mode: host
+    volumes: ["./ops/chat-lab/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on:
+      backend: {condition: service_healthy}
+  gateway:
+    image: caddy:2.11.9-alpine
+    network_mode: host
+    environment:
+      CHAT_LAB_HOST: ${CHAT_LAB_HOST:-localhost}
+    volumes:
+      - ./ops/chat-lab/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+      - caddy_config:/config
+    depends_on: [frontend]
+volumes:
+  postgres:
+  redis:
+  minio:
+  clamav:
+  elasticsearch:
+  rabbitmq:
+  caddy:
+  caddy_config:
