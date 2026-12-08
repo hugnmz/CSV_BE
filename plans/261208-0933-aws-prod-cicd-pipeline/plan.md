@@ -24,7 +24,7 @@ GitHub Monorepo (backend/ + frontend/ + deploy/)
        └─ BE ──► AWS OIDC ──► Amazon ECR (tag <git-sha>)
                     ──► Auto-Start EC2 (nếu đang tắt)
                     ──► AWS SSM Run Command (KHÔNG mở port 22 SSH)
-                    ──► EC2 t3.medium (nâng cấp từ coturn-server, 4 GB RAM, 25 GB EBS, EIP 18.136.159.20):
+                    ──► EC2 c7i-flex.large (nâng cấp từ coturn-server, 4 GB RAM, 25 GB EBS, EIP 18.136.159.20):
                           • Caddy Reverse Proxy (api.hungnm.id.vn → BE :8089 + /ws)
                           • Spring Boot BE + PostgreSQL 16 + Redis 7 + ES 8.13 + RabbitMQ 3.13 + ClamAV 1.5.4
                           • Coturn systemd (turn.hungnm.id.vn, UDP/TLS giữ nguyên)
@@ -35,7 +35,7 @@ GitHub Monorepo (backend/ + frontend/ + deploy/)
 ## Brainstorm Contract
 
 - **Outcome:** Monorepo duy nhất trên GitHub với CI tự động, CD có cổng duyệt `production`, đẩy FE lên Cloudflare Pages và BE lên EC2 qua OIDC + ECR + SSM có auto-rollback; toàn bộ dịch vụ (kể cả ClamAV, RabbitMQ, ES, Coturn) vận hành đủ tính năng và sẵn sàng cho chat P2P + video call 1-1.
-- **Constraints:** Ngân sách $150/6 tháng (`ap-southeast-1`); tận dụng nâng cấp chính EC2 `coturn-server` hiện tại lên `t3.medium` (4 GB RAM, 25 GB EBS) giữ nguyên EIP `18.136.159.20`; dùng AWS S3 thay MinIO; không lưu AWS static key trên GitHub; không mở SSH 22 công khai.
+- **Constraints:** Ngân sách $150/6 tháng (`ap-southeast-1`); tận dụng nâng cấp chính EC2 `coturn-server` hiện tại lên `c7i-flex.large` (4 GB RAM, 25 GB EBS) giữ nguyên EIP `18.136.159.20`; dùng AWS S3 thay MinIO; không lưu AWS static key trên GitHub; không mở SSH 22 công khai.
 - **Non-goals:** Không chuyển search từ Elasticsearch sang PostgreSQL; giữ nguyên ClamAV; không dựng Staging/K8s/RDS; không nâng cấp chat sang RabbitMQ STOMP Relay trong đợt này (tách thành kế hoạch riêng sau khi CI/CD chạy ổn).
 - **Extension trace:** Khi giai đoạn sau nâng cấp chat realtime sang RabbitMQ STOMP Relay hoặc tách thêm Media Worker EC2 / ECS, hợp đồng CI/CD (**GitHub OIDC → ECR immutable `<git-sha>` → SSM Parameter Store `/csv/prod/*` → S3 buckets → Cloudflare Pages FE**) giữ nguyên hoàn toàn; chỉ cần thêm target tag/service vào `deploy/docker-compose.aws.yml` hoặc ECS Task Definition.
 
@@ -44,7 +44,7 @@ GitHub Monorepo (backend/ + frontend/ + deploy/)
 | # | Goal | Priority |
 |---|---|---|
 | 1 | Gộp Monorepo sạch và vá 3 điểm chặn production (FE WebSocket origin, `ffmpeg` trong BE image, S3 config trong `application-prod.yml`) | P1 |
-| 2 | Dựng hạ tầng AWS chuẩn bảo mật (nâng cấp EC2 `t3.medium`, 4 S3 buckets, ECR, IAM OIDC, SSM Parameter Store) | P1 |
+| 2 | Dựng hạ tầng AWS chuẩn bảo mật (nâng cấp EC2 `c7i-flex.large`, 4 S3 buckets, ECR, IAM OIDC, SSM Parameter Store) | P1 |
 | 3 | Hoàn thiện runtime Docker Compose + Caddy + Auto-Rollback + Backup S3 + EventBridge Auto-Stop | P1 |
 | 4 | Cấu hình Cloudflare DNS (`chosinhvien.`, `api.`, `turn.`) & Cloudflare Pages cho FE | P1 |
 | 5 | Viết 3 GitHub Actions workflows (`ci.yml`, `deploy-prod.yml`, `ec2-power.yml`) | P1 |

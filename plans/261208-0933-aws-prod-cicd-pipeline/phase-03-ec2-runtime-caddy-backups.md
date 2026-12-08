@@ -7,7 +7,7 @@ status: todo
 
 ## Overview
 
-Cấu hình môi trường chạy Docker Compose production trên EC2 `t3.medium` song song an toàn với `coturn` systemd, thiết lập Caddy reverse proxy (`api.hungnm.id.vn`), script deploy có healthcheck + auto-rollback, backup PostgreSQL lên S3 và lịch tự động tắt EC2 ban đêm chống cháy credits.
+Cấu hình môi trường chạy Docker Compose production trên EC2 `c7i-flex.large` song song an toàn với `coturn` systemd, thiết lập Caddy reverse proxy (`api.hungnm.id.vn`), script deploy có healthcheck + auto-rollback, backup PostgreSQL lên S3 và lịch tự động tắt EC2 ban đêm chống cháy credits.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ Cấu hình môi trường chạy Docker Compose production trên EC2 `t3.medium
 
 1. **Thiết kế `deploy/docker-compose.aws.yml` (cô lập mạng nội bộ, giới hạn RAM rõ ràng):**
    - Network `internal_net` (internal) + `edge_net` (cho `caddy` mở 443 và `backend` gọi S3/OAuth).
-   - Services & giới hạn RAM tối ưu cho `t3.medium` (4 GB RAM + 2 GB swap):
+   - Services & giới hạn RAM tối ưu cho `c7i-flex.large` (4 GB RAM + 2 GB swap):
      - `caddy` (`caddy:2-alpine`, mem_limit `64m`, chỉ publish `443:443` với Cloudflare Origin Certs tại `/etc/caddy/certs` → **giữ nguyên port 80** cho `certbot --standalone` của Coturn).
      - `backend` (`${ECR_REGISTRY}/csv-backend:${IMAGE_TAG}`, mem_limit `768m`, `JAVA_OPTS=-XX:MaxRAMPercentage=65.0`, `env_file: .env.prod`, `SPRING_PROFILES_ACTIVE=prod`, expose chỉ loopback `127.0.0.1:8089:8089` cho healthcheck nội bộ từ `deploy-ec2.sh`).
      - `postgres` (`postgres:16-alpine`, mem_limit `384m`, volume `postgres_prod_data`).
