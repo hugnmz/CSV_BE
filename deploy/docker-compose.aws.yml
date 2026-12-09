@@ -1,5 +1,3 @@
-# Production Docker Compose cho EC2 (c7i-flex.large: 2 vCPU, 4 GB RAM + 2 GB swap)
-# Chạy song song an toàn với coturn systemd (cổng 3478/5349/49152-65535) và Certbot (cổng 80).
 name: csv-prod
 
 networks:
