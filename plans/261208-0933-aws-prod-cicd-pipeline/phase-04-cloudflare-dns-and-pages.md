@@ -11,10 +11,10 @@ Cấu hình tên miền trên Cloudflare (`hungnm.id.vn`), chứng chỉ Cloudfl
 
 ## Requirements
 
-- [ ] DNS Cloudflare định tuyến đúng 3 subdomain: `chosinhvien.hungnm.id.vn` (Cloudflare Pages, Proxied), `api.hungnm.id.vn` (`18.136.159.20`, Proxied + WebSockets ON), `turn.hungnm.id.vn` (`18.136.159.20`, **DNS Only / Grey Cloud**).
-- [ ] Cloudflare SSL/TLS chạy chế độ **Full (Strict)** với Origin Certificate cài vào `/etc/caddy/certs/` trên EC2.
-- [ ] Dự án Cloudflare Pages dùng chế độ Direct Upload (deploy qua GitHub Actions `wrangler`) để đồng bộ tuyệt đối với cổng duyệt `production` của pipeline CD.
-- [ ] Google Cloud Console OAuth chấp nhận origin và callback URL của `https://chosinhvien.hungnm.id.vn`.
+- [x] DNS Cloudflare định tuyến đúng 3 subdomain: `chosinhvien.hungnm.id.vn` (Cloudflare Pages, Proxied), `api.hungnm.id.vn` (`18.136.159.20`, Proxied + WebSockets ON), `turn.hungnm.id.vn` (`18.136.159.20`, **DNS Only / Grey Cloud**).
+- [x] Cloudflare SSL/TLS chạy chế độ **Full (Strict)** với Origin Certificate cài vào `/etc/caddy/certs/` trên EC2.
+- [x] Dự án Cloudflare Pages dùng chế độ Direct Upload (deploy qua GitHub Actions `wrangler`) để đồng bộ tuyệt đối với cổng duyệt `production` của pipeline CD.
+- [x] Google Cloud Console OAuth chấp nhận origin và callback URL của `https://chosinhvien.hungnm.id.vn`.
 
 ## Files to Create / Modify
 
@@ -41,11 +41,11 @@ Cấu hình tên miền trên Cloudflare (`hungnm.id.vn`), chứng chỉ Cloudfl
 
 ## Todo
 
-- [ ] Cấu hình DNS `chosinhvien.`, `api.` (Proxied) và kiểm tra giữ nguyên `turn.` (DNS Only)
-- [ ] Bật Cloudflare WebSockets và chế độ SSL Full (Strict)
-- [ ] Tạo Cloudflare Origin Certificate và cài vào `/etc/caddy/certs/` trên EC2
-- [ ] Tạo Cloudflare Pages project `chosinhvien`, gắn custom domain và tạo Scoped API Token
-- [ ] Cập nhật Google Cloud Console OAuth origin & redirect URI production
+- [x] Cấu hình DNS `chosinhvien.`, `api.` (Proxied) và kiểm tra giữ nguyên `turn.` (DNS Only)
+- [x] Bật Cloudflare WebSockets và chế độ SSL Full (Strict)
+- [x] Tạo Cloudflare Origin Certificate và cài vào `/etc/caddy/certs/` trên EC2
+- [x] Tạo Cloudflare Pages project `chosinhvien`, gắn custom domain và tạo Scoped API Token
+- [x] Cập nhật Google Cloud Console OAuth origin & redirect URI production
 
 ## Success Criteria
 

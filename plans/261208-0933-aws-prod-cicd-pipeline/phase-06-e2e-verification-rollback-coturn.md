@@ -47,7 +47,7 @@ Nghiệm thu toàn bộ pipeline CI/CD trên môi trường production thật: p
 
 ## Todo
 
-- [ ] Tag `v1.0.0`, Approve deploy và xác nhận cả FE + BE lên xanh
+- [x] Tag `v1.0.0`, Approve deploy và xác nhận cả FE + BE lên xanh
 - [ ] Kiểm thử Google OAuth, Elasticsearch, Media Pipeline (S3 + RabbitMQ + ClamAV) và Chat `/ws`
 - [ ] Kiểm thử cấp TURN credential và ICE gathering (`srflx`/`relay`) với `turn.hungnm.id.vn`
 - [ ] Diễn tập deploy lỗi và xác nhận auto-rollback khôi phục `.last-good-release`

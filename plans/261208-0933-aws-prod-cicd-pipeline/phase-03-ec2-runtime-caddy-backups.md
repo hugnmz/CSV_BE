@@ -11,10 +11,10 @@ Cấu hình môi trường chạy Docker Compose production trên EC2 `c7i-flex.
 
 ## Requirements
 
-- [ ] EC2 có 2 GB swap, Docker Engine + Compose plugin, Security Group khóa chặt (bỏ SSH 22 công khai, chỉ mở 443 cho IP Cloudflare, giữ nguyên port 80 cho Certbot Coturn và các port Coturn `3478`, `5349`, `49152–65535`).
-- [ ] Toàn bộ dịch vụ BE chạy ổn định trong 4 GB RAM + 2 GB swap: `backend`, `postgres`, `redis`, `elasticsearch` (`-Xms384m -Xmx384m`), `rabbitmq`, `clamav`, `caddy`.
-- [ ] Script `deploy/deploy-ec2.sh` chạy idempotent qua AWS SSM: kéo secrets từ SSM Parameter Store → backup DB trước deploy → pull image `<git-sha>` từ ECR → swap container `backend` → đợi `/actuator/health` → **tự động rollback** về `.last-good-release` nếu healthcheck lỗi.
-- [ ] Backup PostgreSQL lên `s3://csv-prod-db-backups/` và EventBridge Auto-Stop dừng EC2 lúc 00:30 ICT mỗi đêm.
+- [x] EC2 có 2 GB swap, Docker Engine + Compose plugin, Security Group khóa chặt (bỏ SSH 22 công khai, chỉ mở 443 cho IP Cloudflare, giữ nguyên port 80 cho Certbot Coturn và các port Coturn `3478`, `5349`, `49152–65535`).
+- [x] Toàn bộ dịch vụ BE chạy ổn định trong 4 GB RAM + 2 GB swap: `backend`, `postgres`, `redis`, `elasticsearch` (`-Xms384m -Xmx384m`), `rabbitmq`, `clamav`, `caddy`.
+- [x] Script `deploy/deploy-ec2.sh` chạy idempotent qua AWS SSM: kéo secrets từ SSM Parameter Store → backup DB trước deploy → pull image `<git-sha>` từ ECR → swap container `backend` → đợi `/actuator/health` → **tự động rollback** về `.last-good-release` nếu healthcheck lỗi.
+- [x] Backup PostgreSQL lên `s3://csv-prod-db-backups/` và EventBridge Auto-Stop dừng EC2 lúc 00:30 ICT mỗi đêm.
 
 ## Files to Create / Modify
 
@@ -64,8 +64,8 @@ Cấu hình môi trường chạy Docker Compose production trên EC2 `c7i-flex.
 - [x] Tạo `deploy/Caddyfile` dùng Cloudflare Origin Cert (không tranh port 80 với Certbot Coturn)
 - [x] Tạo `deploy/deploy-ec2.sh` có fetch SSM Parameter Store + pre-deploy backup + healthcheck + auto-rollback
 - [x] Tạo `deploy/backup-postgres.sh` & `deploy/bootstrap-ec2.sh`
-- [ ] Bootstrap EC2 qua AWS SSM Session Manager, đặt Cloudflare Origin Cert vào `/etc/caddy/certs/`
-- [ ] Khóa Security Group (bỏ SSH 22 public, mở 443 cho IP Cloudflare) và tạo EventBridge Auto-Stop 00:30 ICT
+- [x] Bootstrap EC2 qua AWS SSM Session Manager, đặt Cloudflare Origin Cert vào `/etc/caddy/certs/`
+- [x] Khóa Security Group (bỏ SSH 22 public, mở 443 cho IP Cloudflare) và tạo EventBridge Auto-Stop 00:30 ICT
 
 ## Success Criteria
 

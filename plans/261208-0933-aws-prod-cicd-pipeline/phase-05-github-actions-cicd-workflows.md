@@ -11,10 +11,10 @@ Xây dựng bộ 3 workflow GitHub Actions chuẩn production: `ci.yml` (kiểm 
 
 ## Requirements
 
-- [ ] GitHub Environment `production` có Required Reviewers để chặn deploy tự động khi chưa duyệt.
-- [ ] Không lưu AWS Access Key dài hạn trên GitHub; xác thực 100% qua OIDC (`id-token: write`).
-- [ ] `deploy-prod.yml` hỗ trợ deploy cả stack hoặc chọn riêng `backend`/`frontend`, chống chạy chồng bằng `concurrency`, tự bật EC2 nếu đang `stopped`, chờ SSM Online, chạy `/opt/csv/deploy-ec2.sh` có auto-rollback và chạy smoke test sau deploy.
-- [ ] `ec2-power.yml` cho phép kiểm tra trạng thái, bật EC2 (đợi container healthy) và tắt EC2 (chạy backup DB trước khi stop) từ điện thoại hoặc trình duyệt.
+- [x] GitHub Environment `production` có Required Reviewers để chặn deploy tự động khi chưa duyệt.
+- [x] Không lưu AWS Access Key dài hạn trên GitHub; xác thực 100% qua OIDC (`id-token: write`).
+- [x] `deploy-prod.yml` hỗ trợ deploy cả stack hoặc chọn riêng `backend`/`frontend`, chống chạy chồng bằng `concurrency`, tự bật EC2 nếu đang `stopped`, chờ SSM Online, chạy `/opt/csv/deploy-ec2.sh` có auto-rollback và chạy smoke test sau deploy.
+- [x] `ec2-power.yml` cho phép kiểm tra trạng thái, bật EC2 (đợi container healthy) và tắt EC2 (chạy backup DB trước khi stop) từ điện thoại hoặc trình duyệt.
 
 ## Files to Create / Modify
 
@@ -70,7 +70,7 @@ Xây dựng bộ 3 workflow GitHub Actions chuẩn production: `ci.yml` (kiểm 
 - [x] Tạo `.github/workflows/ci.yml` (path filter + BE compile + FE lint/build + gitleaks)
 - [x] Tạo `.github/workflows/deploy-prod.yml` (OIDC + ECR `<git-sha>` + Cloudflare Pages + Auto-Start + SSM deploy + smoke check)
 - [x] Tạo `.github/workflows/ec2-power.yml` (status / start / backup-before-stop)
-- [ ] Thiết lập Environment `production` (Required reviewer), Variables và Secrets trên GitHub
+- [x] Thiết lập Environment `production` (Required reviewer), Variables và Secrets trên GitHub
 
 ## Success Criteria
 
