@@ -1,0 +1,110 @@
+name: EC2 Power Control
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Thao tác với EC2 Production (App + Coturn)'
+        type: choice
+        required: true
+        default: status
+        options:
+          - status
+          - start
+          - stop
+
+concurrency:
+  group: ec2-power
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  ec2-power:
+    name: EC2 ${{ inputs.action }}
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Check EC2 & SSM status
+        id: check
+        run: |
+          STATE=$(aws ec2 describe-instances \
+            --region "$AWS_REGION" \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].State.Name' \
+            --output text)
+          PING=$(aws ssm describe-instance-information \
+            --region "$AWS_REGION" \
+            --filters "Key=InstanceIds,Values=$EC2_INSTANCE_ID" \
+            --query 'InstanceInformationList[0].PingStatus' \
+            --output text 2>/dev/null || echo "Offline")
+          echo "state=${STATE}" >> "$GITHUB_OUTPUT"
+          echo "ssm=${PING}" >> "$GITHUB_OUTPUT"
+          echo "EC2 (${EC2_INSTANCE_ID}): state=${STATE}, SSM=${PING}"
+
+      - name: Start EC2 and wait for services
+        if: inputs.action == 'start'
+        run: |
+          if [ "${{ steps.check.outputs.state }}" = "stopped" ]; then
+            aws ec2 start-instances --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" >/dev/null
+            aws ec2 wait instance-running --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID"
+          fi
+          echo "Đợi SSM Online..."
+          for i in $(seq 1 36); do
+            PING=$(aws ssm describe-instance-information \
+              --region "$AWS_REGION" \
+              --filters "Key=InstanceIds,Values=$EC2_INSTANCE_ID" \
+              --query 'InstanceInformationList[0].PingStatus' \
+              --output text 2>/dev/null || echo "None")
+            if [ "$PING" = "Online" ]; then
+              echo "✅ EC2 đang chạy và SSM Online!"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "⚠️ EC2 đã chạy nhưng SSM chưa kịp Online sau 180s."
+
+      - name: Backup Postgres before stopping EC2
+        if: inputs.action == 'stop' && steps.check.outputs.state == 'running' && steps.check.outputs.ssm == 'Online'
+        run: |
+          CMD_ID=$(aws ssm send-command \
+            --region "$AWS_REGION" \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Pre-stop Postgres backup" \
+            --timeout-seconds 120 \
+            --parameters '{"commands":["if [ -x /opt/csv/backup-postgres.sh ]; then /opt/csv/backup-postgres.sh; fi"]}' \
+            --query 'Command.CommandId' \
+            --output text)
+          for i in $(seq 1 24); do
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
+              --command-id "$CMD_ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --query 'Status' \
+              --output text 2>/dev/null || echo "Pending")
+            case "$STATUS" in
+              Success|Failed|TimedOut|Cancelled)
+                echo "Pre-stop backup status: ${STATUS}"
+                break
+                ;;
+            esac
+          done
+
+      - name: Stop EC2
+        if: inputs.action == 'stop' && steps.check.outputs.state != 'stopped'
+        run: |
+          aws ec2 stop-instances --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" >/dev/null
+          aws ec2 wait instance-stopped --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID"
+          echo "✅ EC2 ${EC2_INSTANCE_ID} đã dừng an toàn (ngừng tính tiền Compute)."

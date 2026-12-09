@@ -1,0 +1,238 @@
+name: Deploy Production
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      deploy_target:
+        description: 'Thành phần cần deploy'
+        type: choice
+        default: all
+        options:
+          - all
+          - backend
+          - frontend
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-frontend:
+    name: Deploy Frontend (Cloudflare Pages)
+    if: ${{ github.event_name == 'push' || inputs.deploy_target == 'all' || inputs.deploy_target == 'frontend' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://chosinhvien.hungnm.id.vn
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend for production
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_WS_URL: ${{ vars.VITE_WS_URL }}
+          VITE_MEDIA_PIPELINE_ENABLED: ${{ vars.VITE_MEDIA_PIPELINE_ENABLED }}
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+          test -f dist/_redirects
+
+      - name: Publish to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy frontend/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=main
+
+      - name: Smoke check Frontend
+        run: |
+          curl -fsSI --retry 3 --retry-delay 5 https://chosinhvien.hungnm.id.vn/ | head -n 5
+
+  deploy-backend:
+    name: Deploy Backend (AWS ECR + SSM)
+    if: ${{ github.event_name == 'push' || inputs.deploy_target == 'all' || inputs.deploy_target == 'backend' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://api.hungnm.id.vn
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Check if immutable image tag already exists in ECR
+        id: check-image
+        run: |
+          COUNT=$(aws ecr batch-get-image \
+            --region "$AWS_REGION" \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=$IMAGE_TAG" \
+            --query 'length(images)' \
+            --output text 2>/dev/null || echo "0")
+          if [ "$COUNT" -gt 0 ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ Image ${ECR_REPOSITORY}:${IMAGE_TAG} đã tồn tại trong ECR, bỏ qua build."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.check-image.outputs.exists != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Backend image to ECR
+        if: steps.check-image.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Ensure EC2 is running and SSM Agent is Online
+        run: |
+          STATE=$(aws ec2 describe-instances \
+            --region "$AWS_REGION" \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].State.Name' \
+            --output text)
+          echo "Trạng thái EC2 hiện tại: ${STATE}"
+
+          if [ "$STATE" = "stopping" ]; then
+            echo "Đợi EC2 dừng hẳn trước khi bật lại..."
+            aws ec2 wait instance-stopped --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID"
+            STATE="stopped"
+          fi
+
+          if [ "$STATE" = "stopped" ]; then
+            echo "Đang bật EC2 ${EC2_INSTANCE_ID}..."
+            aws ec2 start-instances --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID" >/dev/null
+            aws ec2 wait instance-running --region "$AWS_REGION" --instance-ids "$EC2_INSTANCE_ID"
+          fi
+
+          echo "Đợi SSM Agent Online (tối đa 180s)..."
+          for i in $(seq 1 36); do
+            PING=$(aws ssm describe-instance-information \
+              --region "$AWS_REGION" \
+              --filters "Key=InstanceIds,Values=$EC2_INSTANCE_ID" \
+              --query 'InstanceInformationList[0].PingStatus' \
+              --output text 2>/dev/null || echo "None")
+            if [ "$PING" = "Online" ]; then
+              echo "✅ SSM Agent đã Online sau $((i * 5))s!"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "❌ SSM Agent không Online sau 180s."
+          exit 1
+
+      - name: Sync deploy/ files and run deploy-ec2.sh via SSM
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          DEPLOY_B64=$(tar -C deploy -czf - docker-compose.aws.yml Caddyfile deploy-ec2.sh backup-postgres.sh sql | base64 -w0)
+
+          jq -n \
+            --arg b64 "$DEPLOY_B64" \
+            --arg tag "$IMAGE_TAG" \
+            --arg reg "$ECR_REGISTRY" \
+            --arg repo "$ECR_REPOSITORY" \
+            '{
+              commands: [
+                "set -euo pipefail",
+                "mkdir -p /opt/csv",
+                ("echo \"" + $b64 + "\" | base64 -d | tar -xzf - -C /opt/csv"),
+                "chmod +x /opt/csv/deploy-ec2.sh /opt/csv/backup-postgres.sh",
+                ("/opt/csv/deploy-ec2.sh \"" + $tag + "\" \"" + $reg + "\" \"" + $repo + "\"")
+              ]
+            }' > /tmp/ssm-params.json
+
+          CMD_ID=$(aws ssm send-command \
+            --region "$AWS_REGION" \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy ${ECR_REPOSITORY}:${IMAGE_TAG}" \
+            --timeout-seconds 600 \
+            --parameters file:///tmp/ssm-params.json \
+            --query 'Command.CommandId' \
+            --output text)
+          echo "SSM Command ID: ${CMD_ID}"
+
+          STATUS="Pending"
+          for i in $(seq 1 120); do
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
+              --command-id "$CMD_ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --query 'Status' \
+              --output text 2>/dev/null || echo "Pending")
+            echo "  [${i}] SSM Status: ${STATUS}"
+            case "$STATUS" in
+              Success|Failed|TimedOut|Cancelled) break ;;
+            esac
+          done
+
+          echo "=== SSM STDOUT ==="
+          aws ssm get-command-invocation \
+            --region "$AWS_REGION" \
+            --command-id "$CMD_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --query 'StandardOutputContent' \
+            --output text || true
+
+          STDERR=$(aws ssm get-command-invocation \
+            --region "$AWS_REGION" \
+            --command-id "$CMD_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --query 'StandardErrorContent' \
+            --output text || true)
+          if [ -n "$STDERR" ] && [ "$STDERR" != "None" ]; then
+            echo "=== SSM STDERR ==="
+            echo "$STDERR"
+          fi
+
+          if [ "$STATUS" != "Success" ]; then
+            echo "❌ Deploy thất bại với trạng thái SSM: ${STATUS}"
+            exit 1
+          fi
+
+      - name: Smoke check Backend public endpoint & actuator block
+        run: |
+          curl -fsS --retry 3 --retry-delay 5 https://api.hungnm.id.vn/api/v1/categories >/dev/null
+          ACTUATOR_CODE=$(curl -s -o /dev/null -w '%{http_code}' https://api.hungnm.id.vn/actuator/health)
+          echo "Public /actuator/health HTTP status: ${ACTUATOR_CODE}"
+          if [ "$ACTUATOR_CODE" != "404" ]; then
+            echo "❌ /actuator/health phải bị chặn (404) từ ngoài Internet!"
+            exit 1
+          fi
+          echo "✅ Public API OK và /actuator/* đã được chặn an toàn."

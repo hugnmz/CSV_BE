@@ -66,10 +66,10 @@ Xây dựng bộ 3 workflow GitHub Actions chuẩn production: `ci.yml` (kiểm 
 
 ## Todo
 
-- [ ] Xóa `.github/workflows/ci-cd.yml` cũ
-- [ ] Tạo `.github/workflows/ci.yml` (path filter + BE compile + FE lint/build + gitleaks)
-- [ ] Tạo `.github/workflows/deploy-prod.yml` (OIDC + ECR `<git-sha>` + Cloudflare Pages + Auto-Start + SSM deploy + smoke check)
-- [ ] Tạo `.github/workflows/ec2-power.yml` (status / start / backup-before-stop)
+- [x] Xóa `.github/workflows/ci-cd.yml` cũ
+- [x] Tạo `.github/workflows/ci.yml` (path filter + BE compile + FE lint/build + gitleaks)
+- [x] Tạo `.github/workflows/deploy-prod.yml` (OIDC + ECR `<git-sha>` + Cloudflare Pages + Auto-Start + SSM deploy + smoke check)
+- [x] Tạo `.github/workflows/ec2-power.yml` (status / start / backup-before-stop)
 - [ ] Thiết lập Environment `production` (Required reviewer), Variables và Secrets trên GitHub
 
 ## Success Criteria
