@@ -1,0 +1,28 @@
+{
+	# Tắt redirect HTTP cổng 80 để không xung đột với Certbot --standalone của Coturn
+	auto_https disable_redirects
+	admin off
+}
+
+api.hungnm.id.vn:443 {
+	tls /etc/caddy/certs/origin.pem /etc/caddy/certs/origin.key
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Chặn truy cập công khai vào Spring Actuator (chỉ kiểm tra qua 127.0.0.1:8089 trên EC2)
+	handle /actuator/* {
+		respond 404
+	}
+
+	# Reverse proxy toàn bộ REST API (/api/*) và STOMP WebSocket (/ws) tới Backend
+	handle {
+		reverse_proxy backend:8089 {
+			header_up X-Forwarded-Proto https
+			flush_interval -1
+		}
+	}
+}

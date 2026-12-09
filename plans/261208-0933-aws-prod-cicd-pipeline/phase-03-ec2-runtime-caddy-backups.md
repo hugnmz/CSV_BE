@@ -60,10 +60,10 @@ Cấu hình môi trường chạy Docker Compose production trên EC2 `c7i-flex.
 
 ## Todo
 
-- [ ] Tạo `deploy/docker-compose.aws.yml` với đầy đủ 7 service, memory limits & healthchecks
-- [ ] Tạo `deploy/Caddyfile` dùng Cloudflare Origin Cert (không tranh port 80 với Certbot Coturn)
-- [ ] Tạo `deploy/deploy-ec2.sh` có fetch SSM Parameter Store + pre-deploy backup + healthcheck + auto-rollback
-- [ ] Tạo `deploy/backup-postgres.sh` & `deploy/bootstrap-ec2.sh`
+- [x] Tạo `deploy/docker-compose.aws.yml` với đầy đủ 7 service, memory limits & healthchecks
+- [x] Tạo `deploy/Caddyfile` dùng Cloudflare Origin Cert (không tranh port 80 với Certbot Coturn)
+- [x] Tạo `deploy/deploy-ec2.sh` có fetch SSM Parameter Store + pre-deploy backup + healthcheck + auto-rollback
+- [x] Tạo `deploy/backup-postgres.sh` & `deploy/bootstrap-ec2.sh`
 - [ ] Bootstrap EC2 qua AWS SSM Session Manager, đặt Cloudflare Origin Cert vào `/etc/caddy/certs/`
 - [ ] Khóa Security Group (bỏ SSH 22 public, mở 443 cho IP Cloudflare) và tạo EventBridge Auto-Stop 00:30 ICT
 

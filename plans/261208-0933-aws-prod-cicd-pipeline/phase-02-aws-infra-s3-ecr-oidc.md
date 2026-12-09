@@ -11,11 +11,11 @@ Chuẩn bị toàn bộ tài nguyên AWS tại region `ap-southeast-1` theo nguy
 
 ## Requirements
 
-- [ ] Nâng cấp chính EC2 `coturn-server` hiện có lên `c7i-flex.large` (2 vCPU, 4 GB RAM) và mở rộng EBS `gp3` 8 GB → 25 GB, giữ nguyên Coturn + Certbot SSL + Elastic IP `18.136.159.20`.
-- [ ] Tạo đủ 4 S3 buckets cho media (quarantine, public, private) + backup DB, cấu hình CORS và Lifecycle tự dọn rác.
-- [ ] Tạo Amazon ECR repository `csv-backend` (`IMMUTABLE` tag) với Lifecycle Policy giữ tối đa 5 image.
-- [ ] Thiết lập GitHub OIDC IAM Role (không dùng AWS Access Key tĩnh trong GitHub Secrets) và EC2 Instance Profile (cho SSM + ECR pull + SSM Parameter Store read + S3 backup).
-- [ ] Lưu toàn bộ biến bí mật production vào AWS SSM Parameter Store dưới tiền tố `/csv/prod/` (dạng `SecureString`).
+- [x] Nâng cấp chính EC2 `coturn-server` hiện có lên `c7i-flex.large` (2 vCPU, 4 GB RAM) và mở rộng EBS `gp3` 8 GB → 25 GB, giữ nguyên Coturn + Certbot SSL + Elastic IP `18.136.159.20`.
+- [x] Tạo đủ 4 S3 buckets cho media (quarantine, public, private) + backup DB, cấu hình CORS và Lifecycle tự dọn rác.
+- [x] Tạo Amazon ECR repository `csv-backend` (`IMMUTABLE` tag) với Lifecycle Policy giữ tối đa 5 image.
+- [x] Thiết lập GitHub OIDC IAM Role (không dùng AWS Access Key tĩnh trong GitHub Secrets) và EC2 Instance Profile (cho SSM + ECR pull + SSM Parameter Store read + S3 backup).
+- [x] Lưu toàn bộ biến bí mật production vào AWS SSM Parameter Store dưới tiền tố `/csv/prod/` (dạng `SecureString`).
 
 ## Files to Create / Modify
 
@@ -64,12 +64,12 @@ Chuẩn bị toàn bộ tài nguyên AWS tại region `ap-southeast-1` theo nguy
 
 ## Todo
 
-- [ ] Viết các file template IAM / S3 CORS / ECR Lifecycle / SSM param list dưới `deploy/aws/`
-- [ ] Nâng cấp EC2 `coturn-server` lên `c7i-flex.large`, mở rộng EBS lên 25 GB, gắn tags
-- [ ] Tạo 4 S3 buckets (`quarantine`, `public`, `private`, `db-backups`) + CORS + Lifecycle + IAM credentials
-- [ ] Tạo Amazon ECR repo `csv-backend` + Lifecycle Policy
-- [ ] Tạo IAM OIDC Provider + Role `github-actions-csv-deploy` và EC2 Role `csv-ec2-prod-role`
-- [ ] Nạp đủ tham số `/csv/prod/*` vào SSM Parameter Store và bật AWS Budgets Alarm
+- [x] Viết các file template IAM / S3 CORS / ECR Lifecycle / SSM param list dưới `deploy/aws/`
+- [x] Nâng cấp EC2 `coturn-server` lên `c7i-flex.large`, mở rộng EBS lên 25 GB, gắn tags
+- [x] Tạo 4 S3 buckets (`quarantine`, `public`, `private`, `db-backups`) + CORS + Lifecycle + IAM credentials
+- [x] Tạo Amazon ECR repo `csv-backend` + Lifecycle Policy
+- [x] Tạo IAM OIDC Provider + Role `github-actions-csv-deploy` và EC2 Role `csv-ec2-prod-role`
+- [x] Nạp đủ tham số `/csv/prod/*` vào SSM Parameter Store và bật AWS Budgets Alarm
 
 ## Success Criteria
 
