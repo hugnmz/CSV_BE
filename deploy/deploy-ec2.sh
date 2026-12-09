@@ -13,6 +13,7 @@ APP_DIR="/opt/csv"
 COMPOSE_FILE="${APP_DIR}/docker-compose.aws.yml"
 ENV_FILE="${APP_DIR}/.env.prod"
 LAST_GOOD_FILE="${APP_DIR}/.last-good-release"
+LAST_GOOD_ENV="${APP_DIR}/.env.prod.last-good"
 HEALTH_URL="http://127.0.0.1:8089/actuator/health"
 
 cd "${APP_DIR}"
@@ -81,16 +82,24 @@ if [ "${HEALTHY}" -ne 1 ]; then
 
   if [ -n "${PREVIOUS_TAG}" ] && [ "${PREVIOUS_TAG}" != "${IMAGE_TAG}" ]; then
     echo "↩️  Đang tự động rollback về bản ổn định: ${PREVIOUS_TAG}"
+    if [ -s "${LAST_GOOD_ENV}" ]; then
+      echo "↩️  Khôi phục .env.prod từ bản ổn định gần nhất (.env.prod.last-good)"
+      cp -p "${LAST_GOOD_ENV}" "${ENV_FILE}.rollback"
+      chmod 600 "${ENV_FILE}.rollback"
+      mv "${ENV_FILE}.rollback" "${ENV_FILE}"
+    fi
     export IMAGE_TAG="${PREVIOUS_TAG}"
     docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d --no-deps backend
     for j in $(seq 1 25); do
       if curl -fsS --max-time 3 "${HEALTH_URL}" >/dev/null 2>&1; then
         echo "✅ Rollback thành công về ${PREVIOUS_TAG}!"
+        echo "ℹ️  Nếu bản mới đã chạy Flyway migration không tương thích ngược, dùng /opt/csv/restore-postgres.sh <s3-key> --confirm để khôi phục DB từ S3."
         exit 1
       fi
       sleep 3
     done
     echo "❌ Rollback cũng không healthy — cần kiểm tra thủ công qua SSM Session Manager!"
+    echo "ℹ️  Nếu lỗi do Flyway schema migration, dùng /opt/csv/restore-postgres.sh <s3-key> --confirm để khôi phục snapshot DB trước deploy."
   else
     echo "⚠️  Không có bản ổn định trước đó để rollback."
   fi
@@ -98,6 +107,9 @@ if [ "${HEALTHY}" -ne 1 ]; then
 fi
 
 echo "${IMAGE_TAG}" > "${LAST_GOOD_FILE}"
+cp -p "${ENV_FILE}" "${LAST_GOOD_ENV}.tmp"
+chmod 600 "${LAST_GOOD_ENV}.tmp"
+mv "${LAST_GOOD_ENV}.tmp" "${LAST_GOOD_ENV}"
 echo "==> Đảm bảo Caddy reverse proxy đang chạy"
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d --no-deps caddy
 echo "==> Dọn dẹp Docker image cũ (>24h)"

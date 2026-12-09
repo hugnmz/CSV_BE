@@ -30,7 +30,7 @@ cd backend && ./mvnw compile           # compile check
 
 `spring-dotenv` reads `backend/.env` from the working directory, so run the backend from `backend/`. Dev infrastructure (Postgres, Redis, MinIO, Elasticsearch) comes from `docker compose -f docker-compose.dev.yml up -d`.
 
-CI (`.github/workflows/ci-cd.yml`, on push to main) runs backend `./mvnw test`, then frontend `npm ci && npm run lint && npm run build`, then pushes images to GHCR.
+CI (`.github/workflows/ci.yml` on push/PR to `main`) runs changed-path checks (`./mvnw compile -B` + Flyway Expand-and-Contract guard for backend, `npm run lint && npm run build` for frontend, shell/YAML lint for `deploy/`), plus Gitleaks secret scan. Deployment runs through `.github/workflows/deploy-prod.yml` (`v*.*.*` or manual dispatch with `production` approval).
 
 ## Architecture
 
@@ -40,7 +40,7 @@ Packages under `com.chosinhvien.backend` are organized by domain: `auth`, `accou
 
 ### Schema and Flyway
 
-Hibernate is set to `ddl-auto: validate`, so every schema change needs a new `V{n}__*.sql` in `backend/src/main/resources/db/migration`. Never edit a migration that is already versioned. Migrations that create indexes concurrently need a sibling `.sql.conf` containing `executeInTransaction=false` (see V7 and V8).
+Hibernate is set to `ddl-auto: validate`, so every schema change needs a new `V{n}__*.sql` in `backend/src/main/resources/db/migration`. Never edit a migration that is already versioned. Migrations that create indexes concurrently need a sibling `.sql.conf` containing `executeInTransaction=false` (see V7 and V8). Follow Expand-and-Contract so migrations stay backward-compatible with the previous image during rollback (`DROP`/`RENAME`/`ALTER TYPE` are blocked in CI unless explicitly opted in with `-- allow-breaking-migration`).
 
 ### Feature flags & external Coturn
 
