@@ -168,7 +168,7 @@ jobs:
             --arg repo "$ECR_REPOSITORY" \
             '{
               commands: [
-                "set -euo pipefail",
+                "set -eu",
                 "mkdir -p /opt/csv",
                 ("echo \"" + $b64 + "\" | base64 -d | tar -xzf - -C /opt/csv"),
                 "chmod +x /opt/csv/deploy-ec2.sh /opt/csv/backup-postgres.sh /opt/csv/restore-postgres.sh",
