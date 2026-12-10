@@ -5,6 +5,7 @@ import com.chosinhvien.backend.media.common.UploadKind;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
 import com.chosinhvien.backend.media.dto.response.RenderedArtifact;
 import com.chosinhvien.backend.media.exception.MediaException;
+import com.chosinhvien.backend.media.model.VideoMeta;
 import com.chosinhvien.backend.media.service.MediaRenditionProcessor;
 import com.chosinhvien.backend.media.service.MediaSnapshotService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -162,6 +163,4 @@ public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
             }
         }
     }
-
-    private record VideoMeta(int width, int height, long durationMs) {}
 }

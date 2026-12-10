@@ -2,9 +2,9 @@ package com.chosinhvien.backend.media.storage.impl;
 
 import com.chosinhvien.backend.media.common.TransferMode;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
-import com.chosinhvien.backend.media.dto.request.CompleteMultipartRequest;
+import com.chosinhvien.backend.media.dto.request.MultipartPartRequest;
 import com.chosinhvien.backend.media.dto.response.ObjectStat;
-import com.chosinhvien.backend.media.dto.response.PartUrlsResponse;
+import com.chosinhvien.backend.media.dto.response.PartUrlResponse;
 import com.chosinhvien.backend.media.dto.response.UploadCredentialsResponse;
 import com.chosinhvien.backend.media.dto.response.UploadedPart;
 import com.chosinhvien.backend.media.entity.MediaUpload;
@@ -167,13 +167,13 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     }
 
     @Override
-    public List<PartUrlsResponse.PartUrl> partUrls(
+    public List<PartUrlResponse> partUrls(
             MediaUpload upload, List<Integer> partNumbers, Instant expiresAt) {
         if (!StringUtils.hasText(upload.getMultipartId())) {
             throw MediaException.conflict("MULTIPART_NOT_INITIALIZED");
         }
         int expirySeconds = (int) Math.max(60, Duration.between(Instant.now(), expiresAt).toSeconds());
-        List<PartUrlsResponse.PartUrl> result = new ArrayList<>(partNumbers.size());
+        List<PartUrlResponse> result = new ArrayList<>(partNumbers.size());
 
         try {
             // Ký riêng từng presigned PUT URL gắn uploadId và partNumber trong query params
@@ -190,7 +190,7 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
                                 .expiry(expirySeconds, TimeUnit.SECONDS)
                                 .extraQueryParams(queryParams)
                                 .build());
-                result.add(new PartUrlsResponse.PartUrl(partNumber, signedUrl));
+                result.add(new PartUrlResponse(partNumber, signedUrl));
             }
             return result;
         } catch (Exception ex) {
@@ -255,14 +255,13 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     }
 
     @Override
-    public void complete(MediaUpload upload, List<CompleteMultipartRequest.Part> parts) {
+    public void complete(MediaUpload upload, List<MultipartPartRequest> parts) {
         if (!StringUtils.hasText(upload.getMultipartId())) {
             throw MediaException.conflict("MULTIPART_NOT_INITIALIZED");
         }
         try {
-            // Sắp xếp part theo số thứ tự tăng dần trước khi gửi lệnh CompleteMultipartUpload
             Part[] s3Parts = parts.stream()
-                    .sorted(Comparator.comparingInt(CompleteMultipartRequest.Part::partNumber))
+                    .sorted(Comparator.comparingInt(MultipartPartRequest::partNumber))
                     .map(p -> new Part(p.partNumber(), p.etag()))
                     .toArray(Part[]::new);
 

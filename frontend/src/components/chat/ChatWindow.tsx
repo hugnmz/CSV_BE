@@ -1,23 +1,21 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import {
-  X,
-  Send,
-  Loader2,
-  Sparkles,
-  Minimize2,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Minimize2, Phone, Send, Sparkles, Video, X } from 'lucide-react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { chatApi } from '../../api/chatApi';
 import { useChatSocket } from '../../hooks/useChatSocket';
 import { useAuthStore } from '../../stores/authStore';
-import type { Conversation } from '../../types/chat.types';
-import { useInfiniteQuery } from '@tanstack/react-query';
 import { useChatRuntimeStore } from '../../stores/chatRuntimeStore';
+import { useCallStore } from '../../stores/callStore';
+import type { Conversation } from '../../types/chat.types';
 import { chatKeys } from '../../service/chat/chatKeys';
-import { chatMessageStatus } from './chatMessageStatus';
-import { chatSyncService } from '../../service/chat/ChatSyncService';
+import { chatOutboxService } from '../../service/chat/ChatOutboxService';
 import { mergeChatMessages } from '../../service/chat/chatProtocol';
+import { callManager } from '../../service/chat/CallManager';
+import type { CallMediaMode } from '../../service/chat/callProtocol';
+import { chatMessageStatus } from './chatMessageStatus';
 import { PeerControls } from './PeerControls';
 import { ChatAttachmentMessage, ChatFileButton, ChatFileTransfers } from './ChatFiles';
+import { CallMessageCard } from './CallMessageCard';
 
 interface ChatWindowProps {
   conversation: Conversation;
@@ -25,22 +23,16 @@ interface ChatWindowProps {
   onClose: () => void;
 }
 
-export const ChatWindow: React.FC<ChatWindowProps> = ({
-  conversation,
-  onMinimize,
-  onClose,
-}) => {
+export const ChatWindow: React.FC<ChatWindowProps> = ({ conversation, onMinimize, onClose }) => {
   const { user } = useAuthStore();
   const accountId = user?.id ?? '';
-
   const { isConnected, sendText } = useChatSocket();
-
-  const realtimeMessages = useChatRuntimeStore(
-      (state) => state.messages
-  );
-
-  const durable = useChatRuntimeStore(state => state.durable);
+  const realtimeMessages = useChatRuntimeStore(state => state.messages);
   const localError = useChatRuntimeStore(state => state.localError);
+  const clearConversationUnread = useChatRuntimeStore(state => state.clearConversationUnread);
+  const callEnabled = useCallStore(state => state.enabled);
+  const callPhase = useCallStore(state => state.phase);
+
   const [submitting, setSubmitting] = useState(false);
   const [inputText, setInputText] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
@@ -51,92 +43,46 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const isInitialScrollDoneRef = useRef(false);
   const prevScrollHeightRef = useRef(0);
 
-  // 1. TanStack Infinite Query để tải lịch sử tin nhắn riêng biệt cho từng hội thoại
-  const {
-    data,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isLoading,
-  } = useInfiniteQuery({
+  useEffect(() => {
+    clearConversationUnread(conversationId);
+  }, [conversationId, clearConversationUnread, realtimeMessages.length]);
+
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery({
     queryKey: chatKeys.messages(accountId, conversationId),
-    queryFn: ({ pageParam, signal }) =>
-        chatApi.getConversationMessages(
-            conversationId,
-            pageParam,
-            30,
-            signal
-        ),
+    queryFn: ({ pageParam, signal }) => chatApi.getConversationMessages(conversationId, pageParam, 30, signal),
     initialPageParam: undefined as number | undefined,
-    getNextPageParam: (lastPage) =>
-        lastPage.hasNext && lastPage.nextCursor
-            ? Number(lastPage.nextCursor)
-            : undefined,
+    getNextPageParam: lastPage => (lastPage.hasNext && lastPage.nextCursor ? Number(lastPage.nextCursor) : undefined),
     enabled: Boolean(accountId && conversationId),
     staleTime: 30_000,
   });
 
-  const serverMessages = React.useMemo(
-      () => data?.pages.flatMap((page) => page.content) ?? [],
-      [data]
+  const serverMessages = useMemo(() => data?.pages.flatMap(page => page.content) ?? [], [data]);
+  const allDisplayMessages = useMemo(
+    () =>
+      mergeChatMessages(
+        serverMessages,
+        realtimeMessages.filter(message => message.conversationId === conversationId)
+      ),
+    [serverMessages, realtimeMessages, conversationId]
   );
 
-  const allDisplayMessages = React.useMemo(
-      () =>
-          mergeChatMessages(
-              serverMessages,
-              realtimeMessages.filter(
-                  (message) =>
-                      message.conversationId === conversationId
-              )
-          ),
-      [serverMessages, realtimeMessages, conversationId]
-  );
-
-  // Lịch sử REST cũng phải đi qua lưu local trước khi client được phép tạo ACK nhận tin.
-  // Side effect lưu/receipt nằm trong service, không nằm trong phần render từng bong bóng.
-  useEffect(() => { void chatSyncService.observe(serverMessages); }, [serverMessages, durable]);
+  useEffect(() => {
+    void chatOutboxService.observe(serverMessages);
+  }, [serverMessages]);
 
   useEffect(() => {
-    if (!durable || !scrollContainerRef.current) return;
-    const root = scrollContainerRef.current;
-    const visible = new Set<string>();
-    const acknowledge = () => {
-      if (document.visibilityState !== 'visible') return;
-      for (const id of visible) void chatSyncService.read(id);
-    };
-    // Chỉ xếp READ khi tin của đối phương hiện ít nhất 60% trong vùng cuộn và tab visible.
-    // Cleanup observer khi UI đóng/thu nhỏ để cửa sổ không còn hiển thị không tiếp tục mark-read.
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const id = (entry.target as HTMLElement).dataset.receivedId;
-        if (!id) continue;
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.6) visible.add(id); else visible.delete(id);
-      }
-      acknowledge();
-    }, { root, threshold: [0, 0.6, 1] });
-    root.querySelectorAll('[data-received-id]').forEach(element => observer.observe(element));
-    document.addEventListener('visibilitychange', acknowledge);
-    return () => { observer.disconnect(); document.removeEventListener('visibilitychange', acknowledge); };
-  }, [allDisplayMessages, durable]);
-
-  // Cuộn xuống đáy DUY NHẤT LẦN ĐẦU TIÊN khi mở hội thoại
-  useEffect(() => {
-    if (!isInitialScrollDoneRef.current && serverMessages.length > 0) {
+    if (!isInitialScrollDoneRef.current && allDisplayMessages.length > 0) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'instant' });
       isInitialScrollDoneRef.current = true;
     }
-  }, [serverMessages.length]);
+  }, [allDisplayMessages.length]);
 
-  // 2. Tự động tải tin cũ khi cuộn lên đỉnh (Reverse Scroll Anchoring)
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
     if (container.scrollTop <= 60 && hasNextPage && !isFetchingNextPage) {
-      // Lưu lại chiều cao trước khi tải thêm tin
       prevScrollHeightRef.current = container.scrollHeight;
-      fetchNextPage().then(() => {
-        // Neo lại vị trí màn hình: không cho bị giật về đáy
+      void fetchNextPage().then(() => {
         requestAnimationFrame(() => {
           if (scrollContainerRef.current) {
             const heightDiff = scrollContainerRef.current.scrollHeight - prevScrollHeightRef.current;
@@ -147,11 +93,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
 
-  // 4. Gửi tin nhắn
   const handleSend = async (event: React.FormEvent) => {
     event.preventDefault();
     setSendError(null);
-
     if (submitting) return;
     setSubmitting(true);
     const draft = inputText;
@@ -159,199 +103,213 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setSubmitting(false);
 
     if (result.ok) {
-      setInputText(current => current === draft ? '' : current);
-
+      setInputText(current => (current === draft ? '' : current));
       requestAnimationFrame(() => {
-        messagesEndRef.current?.scrollIntoView({
-          behavior: 'smooth',
-        });
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       });
-
       return;
     }
 
-    const errors: Record<
-        Exclude<typeof result, { ok: true }>['code'],
-        string
-    > = {
-      LOCAL_STORAGE_FAILED: 'Không thể lưu tin offline trên thiết bị. Nội dung được giữ lại.',
-      NOT_CONNECTED: 'Chat chưa kết nối. Nội dung được giữ lại.',
+    const errors: Record<Exclude<typeof result, { ok: true }>['code'], string> = {
+      LOCAL_STORAGE_FAILED: 'Không thể lưu tin cục bộ trên thiết bị. Nội dung được giữ lại.',
+      NOT_CONNECTED: 'Phiên chat chưa sẵn sàng. Nội dung được giữ lại.',
       INVALID_CONTENT: 'Tin nhắn phải có nội dung và không vượt quá 8 KiB.',
-      TOO_MANY_PENDING: 'Có quá nhiều tin chưa rõ kết quả. Hãy kiểm tra lại kết nối.',
-      PUBLISH_FAILED: 'Chưa xác định được kết quả gửi. Không gửi lại ngay để tránh trùng tin.',
+      TOO_MANY_PENDING: 'Có quá nhiều tin đang chờ gửi. Hãy kiểm tra kết nối.',
+      PUBLISH_FAILED: 'Chưa gửi được tin. Vui lòng thử lại.',
     };
-
     setSendError(errors[result.code]);
+  };
 
-    // Publish lỗi có thể xảy ra sau khi đã chuyển dữ liệu xuống transport.
-    // Giữ tin UNKNOWN trong store và tránh gợi ý tự động gửi lại.
-    if (result.code === 'PUBLISH_FAILED') {
-      setInputText(current => current === draft ? '' : current);
-    }
+  const canStartCall = callEnabled && isConnected && callPhase === 'IDLE';
+  const handleCall = (mode: CallMediaMode) => {
+    if (!canStartCall) return;
+    void callManager.startCall(conversation, mode);
   };
 
   return (
-    <div className="pointer-events-auto w-[360px] sm:w-[380px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100vh-2rem)] rounded-3xl bg-slate-950/90 text-slate-100 backdrop-blur-2xl border border-slate-800/80 shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden ring-1 ring-orange-500/20 shrink-0 animate-in fade-in zoom-in-95 duration-200">
-      
-      {/* ─── 1. HEADER KHUNG CHAT (GLASSMORPHIC & FUTURISTIC) ────────────────── */}
-      <div className="relative border-b border-slate-800/80 p-3 bg-gradient-to-b from-slate-900/80 to-slate-950/40 shrink-0">
-        <div className="flex items-center justify-between gap-3">
-          {/* Avatar & Tên đối tác */}
-          <div className="flex items-center gap-2.5 min-w-0">
+    <div className="pointer-events-auto flex h-[min(560px,calc(100vh-5.5rem))] w-[348px] max-w-[calc(100vw-2rem)] shrink-0 flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white/95 text-slate-900 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.16),0_6px_20px_-6px_rgba(15,23,42,0.06)] ring-1 ring-white backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-200 lg:w-[376px] xl:w-[396px]">
+      <div className="shrink-0 border-b border-slate-200/80 bg-gradient-to-b from-white via-white to-slate-50/85 px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div className="relative shrink-0">
-              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-orange-500 via-amber-500 to-yellow-400 flex items-center justify-center font-bold text-xs text-white shadow-md shadow-orange-500/20">
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-tr from-orange-500 via-amber-500 to-orange-400 text-xs font-bold text-white shadow-sm ring-2 ring-white">
                 {conversation.partnerName.charAt(0).toUpperCase()}
               </div>
               <span
-                className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-slate-950 ${
-                  isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'
+                className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${
+                  isConnected ? 'bg-emerald-500' : 'bg-rose-400'
                 }`}
-                title={isConnected ? 'Đã kết nối Real-time' : 'Mất kết nối'}
+                title={isConnected ? 'Đang trực tuyến' : 'Mất kết nối'}
               />
             </div>
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h3 className="font-semibold text-xs tracking-tight text-slate-100 truncate">
+                <h3 className="truncate text-xs font-bold tracking-tight text-slate-900 sm:text-[13px]">
                   {conversation.partnerName}
                 </h3>
-                <span className="px-1.5 py-0.5 rounded-full bg-orange-500/10 text-orange-400 text-[9px] font-medium border border-orange-500/20 shrink-0">
+                <span className="shrink-0 rounded-full border border-orange-200/80 bg-orange-50 px-1.5 py-0.5 text-[9px] font-semibold text-orange-600">
                   Sinh viên
                 </span>
               </div>
-              <p className="text-[10px] text-slate-400 flex items-center gap-1">
+              <p className="flex items-center gap-1 text-[10px] font-medium text-slate-500">
                 {isConnected ? (
-                  <span className="text-emerald-400 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    Chat đã kết nối
+                  <span className="flex items-center gap-1 text-emerald-600">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Sẵn sàng P2P
                   </span>
                 ) : (
-                  <span className="text-slate-500">Đang kết nối lại...</span>
+                  <span className="text-slate-400">Đang kết nối lại…</span>
                 )}
               </p>
             </div>
           </div>
 
-          {/* Nút thao tác (Minimize & Close) */}
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex shrink-0 items-center gap-1">
+            {callEnabled && (
+              <>
+                <button
+                  type="button"
+                  disabled={!canStartCall}
+                  onClick={() => handleCall('AUDIO')}
+                  aria-label="Gọi thoại 1-1"
+                  title={canStartCall ? 'Gọi thoại 1-1' : 'Đang bận hoặc chưa kết nối'}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-600 transition-all hover:bg-emerald-50 hover:text-emerald-600 focus-visible:outline-2 focus-visible:outline-orange-500 disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <Phone className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canStartCall}
+                  onClick={() => handleCall('VIDEO')}
+                  aria-label="Gọi video 1-1"
+                  title={canStartCall ? 'Gọi video 1-1' : 'Đang bận hoặc chưa kết nối'}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-600 transition-all hover:bg-orange-50 hover:text-orange-600 focus-visible:outline-2 focus-visible:outline-orange-500 disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <Video className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={onMinimize}
-              className="p-1.5 rounded-xl hover:bg-slate-800/70 text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+              aria-label="Thu nhỏ khung chat"
               title="Thu nhỏ thành thanh mini"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-orange-500"
             >
-              <Minimize2 className="w-3.5 h-3.5" />
+              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-xl hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+              aria-label="Đóng khung chat"
               title="Đóng cuộc trò chuyện này"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-orange-500"
             >
-              <X className="w-4 h-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
-
       </div>
 
-      <div className="shrink-0 border-b border-slate-800/60 px-3 pb-2">
+      <div className="shrink-0 border-b border-slate-100 bg-white px-3.5 py-1.5">
         <PeerControls conversationId={conversationId} />
       </div>
 
-      {/* ─── 2. NỘI DUNG TIN NHẮN (INFINITE SCROLL CONTAINER) ───────────────── */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-3.5 space-y-3 scroll-smooth overscroll-contain bg-slate-950/40"
+        className="flex-1 space-y-3 overflow-y-auto overscroll-contain bg-gradient-to-b from-slate-50/70 via-white to-slate-50/60 p-3.5 scroll-smooth"
       >
-        {/* Loading khi cuộn lên xem tin cũ */}
         {isFetchingNextPage && (
-          <div className="flex items-center justify-center py-1.5 text-slate-500 text-xs gap-1.5">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-400" />
-            <span>Đang tải tin nhắn cũ...</span>
+          <div className="flex items-center justify-center gap-1.5 py-1.5 text-xs text-slate-500">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-500" />
+            <span>Đang tải tin nhắn cũ…</span>
           </div>
         )}
 
-        {/* Chạm mốc bắt đầu cuộc trò chuyện */}
         {!hasNextPage && serverMessages.length > 0 && (
-          <div className="text-center py-2.5 my-1 border-b border-slate-800/60">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/60 border border-slate-800 text-[10px] text-slate-400 font-medium">
-              <Sparkles className="w-3 h-3 text-orange-400" />
+          <div className="my-1 border-b border-slate-100 py-2.5 text-center">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[10px] font-medium text-slate-500 shadow-2xs">
+              <Sparkles className="h-3 w-3 text-orange-500" aria-hidden="true" />
               <span>Bắt đầu cuộc trò chuyện</span>
             </div>
           </div>
         )}
 
-        {/* Loading ban đầu */}
         {isLoading && (
-          <div className="h-full flex items-center justify-center text-slate-500 text-xs gap-2">
-            <Loader2 className="w-5 h-5 animate-spin text-orange-400" />
-            <span>Đang tải tin nhắn...</span>
+          <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-500">
+            <Loader2 className="h-5 w-5 animate-spin text-orange-500" />
+            <span>Đang tải tin nhắn…</span>
           </div>
         )}
 
-        {/* Danh sách bong bóng tin nhắn */}
         {allDisplayMessages.map((msg, index) => {
           const isMe = msg.senderId === user?.id;
           const showTime =
             index === 0 ||
             Math.abs(
-              new Date(msg.createdAt).getTime() -
-                new Date(allDisplayMessages[index - 1].createdAt).getTime()
-            ) > 1000 * 60 * 5;
+              new Date(msg.createdAt).getTime() - new Date(allDisplayMessages[index - 1].createdAt).getTime()
+            ) >
+              1000 * 60 * 5;
 
           return (
-            <div key={msg.id || msg.clientMessageId || index} data-received-id={!isMe && msg.persistence === 'persisted' ? msg.id : undefined} className="space-y-1">
+            <div key={msg.id || msg.clientMessageId || index} className="space-y-1.5">
               {showTime && (
-                <div className="text-center my-1.5">
-                  <span className="text-[10px] text-slate-500 font-medium px-2 py-0.5 rounded-md bg-slate-900/40">
-                    {new Date(msg.createdAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                <div className="my-1.5 text-center">
+                  <span className="rounded-full border border-slate-200/70 bg-white/90 px-2.5 py-0.5 text-[10px] font-medium text-slate-500 shadow-2xs">
+                    {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
               )}
 
-              <div className={`flex items-end gap-1.5 ${isMe ? 'justify-end' : 'justify-start'}`}>
-                {/* Bong bóng tin nhắn */}
-                <div
-                  className={`max-w-[80%] px-3 py-2 rounded-2xl text-xs leading-relaxed break-words shadow-xs transition-all ${
-                    isMe
-                      ? 'bg-gradient-to-br from-orange-500 to-amber-600 text-white rounded-br-xs font-medium shadow-orange-500/10'
-                      : 'bg-slate-900 text-slate-100 border border-slate-800/80 rounded-bl-xs'
-                  }`}
-                >
-                  {msg.kind === 'FILE' && msg.attachmentId
-                    ? <ChatAttachmentMessage id={msg.attachmentId} filename={msg.content} />
-                    : <p className="whitespace-pre-wrap">{msg.content}</p>}
-                  {isMe && msg.sendState === 'FAILED' && msg.clientMessageId && (
-                    <button type="button" className="mt-1 underline text-xs"
-                      onClick={() => void chatSyncService.discard(msg.clientMessageId!)}>
-                      Bỏ khỏi hàng chờ
-                    </button>
-                  )}
-
+              {msg.kind === 'CALL' ? (
+                <div className="px-1">
+                  <CallMessageCard
+                    message={msg}
+                    isMe={isMe}
+                    onCallAgain={handleCall}
+                    canCall={canStartCall}
+                  />
+                </div>
+              ) : (
+                <div className={`flex items-end gap-1.5 ${isMe ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`flex items-center justify-end gap-1 mt-0.5 text-[9px] select-none ${
-                      isMe ? 'text-orange-200/90' : 'text-slate-400'
+                    className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed break-words shadow-xs transition-all ${
+                      isMe
+                        ? 'rounded-br-sm bg-gradient-to-br from-orange-500 to-amber-500 font-medium text-white shadow-orange-500/15'
+                        : 'rounded-bl-sm border border-slate-200/90 bg-white text-slate-800'
                     }`}
                   >
-                    <span>
-                      {new Date(msg.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                    {(isMe || msg.sendState === 'PEER_PENDING') && (
-                      <span>
-                        {chatMessageStatus(msg)}
-                      </span>
+                    {msg.kind === 'FILE' && msg.attachmentId ? (
+                      <ChatAttachmentMessage id={msg.attachmentId} filename={msg.content} />
+                    ) : (
+                      <p className="whitespace-pre-wrap">{msg.content}</p>
                     )}
+
+                    {isMe && msg.sendState === 'FAILED' && msg.clientMessageId && (
+                      <button
+                        type="button"
+                        className="mt-1 cursor-pointer text-xs underline"
+                        onClick={() => void chatOutboxService.discard(msg.clientMessageId!)}
+                      >
+                        Bỏ khỏi hàng chờ
+                      </button>
+                    )}
+
+                    <div
+                      className={`mt-1 flex items-center justify-end gap-1.5 text-[10px] select-none ${
+                        isMe ? 'text-orange-100' : 'text-slate-400'
+                      }`}
+                    >
+                      <span>
+                        {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      {isMe && <span>{chatMessageStatus(msg)}</span>}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           );
         })}
@@ -359,32 +317,37 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* ─── 3. Ô NHẬP TIN NHẮN (FUTURISTIC CAPSULE INPUT) ──────────────────── */}
       <ChatFileTransfers conversationId={conversationId} />
-      <form
-        onSubmit={handleSend}
-        className="p-2.5 border-t border-slate-800/80 bg-slate-950/80 backdrop-blur-md shrink-0"
-      >
-        {localError && <p role="alert" className="mb-2 text-xs text-rose-400">{localError}</p>}
-        {sendError && <p role="alert" className="mb-2 text-xs text-rose-400">{sendError}</p>}
-        <div className="relative flex items-center bg-slate-900/90 border border-slate-800/80 focus-within:border-orange-500/50 focus-within:ring-2 focus-within:ring-orange-500/15 rounded-2xl px-3 py-1.5 transition-all shadow-inner">
+
+      <form onSubmit={handleSend} className="shrink-0 border-t border-slate-200/80 bg-white/95 p-3 backdrop-blur-md">
+        {localError && (
+          <p role="alert" className="mb-2 text-xs font-medium text-rose-600">
+            {localError}
+          </p>
+        )}
+        {sendError && (
+          <p role="alert" className="mb-2 text-xs font-medium text-rose-600">
+            {sendError}
+          </p>
+        )}
+        <div className="relative flex items-center rounded-2xl border border-slate-200 bg-slate-50/90 px-2.5 py-1.5 shadow-inner transition-all focus-within:border-orange-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/15">
           <ChatFileButton conversationId={conversationId} />
           <input
             type="text"
             aria-label="Nội dung tin nhắn"
             value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            placeholder={isConnected ? 'Nhập tin nhắn trao đổi...' : durable ? 'Tin sẽ gửi khi có mạng...' : 'Đang khôi phục kết nối...'}
-            className="w-full bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none pr-9 py-1"
+            onChange={event => setInputText(event.target.value)}
+            placeholder={isConnected ? 'Nhập tin nhắn trao đổi…' : 'Đang offline · Tin sẽ tự gửi khi có mạng…'}
+            className="w-full bg-transparent py-1 pr-9 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
           />
-
           <button
             type="submit"
-            disabled={!inputText.trim() || submitting || (!isConnected && !durable)}
-            className="absolute right-1.5 p-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white disabled:opacity-30 disabled:pointer-events-none hover:shadow-md hover:shadow-orange-500/25 active:scale-95 transition-all cursor-pointer flex items-center justify-center shrink-0"
+            disabled={!inputText.trim() || submitting}
+            aria-label="Gửi tin nhắn"
             title="Gửi tin nhắn"
+            className="absolute right-1.5 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-xs transition-all hover:shadow-md hover:shadow-orange-500/25 active:scale-95 disabled:pointer-events-none disabled:opacity-35"
           >
-            <Send className="w-3 h-3" />
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       </form>

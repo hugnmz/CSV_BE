@@ -8,7 +8,10 @@ import com.chosinhvien.backend.media.common.VirusScanVerdict;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
 import com.chosinhvien.backend.media.dto.response.RenderedArtifact;
 import com.chosinhvien.backend.media.entity.MediaUpload;
+import com.chosinhvien.backend.media.exception.LeaseLostException;
 import com.chosinhvien.backend.media.exception.MediaException;
+import com.chosinhvien.backend.media.model.ClaimedJob;
+import com.chosinhvien.backend.media.model.PublishedObject;
 import com.chosinhvien.backend.media.service.*;
 import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import lombok.extern.slf4j.Slf4j;
@@ -72,12 +75,12 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
 
     @Override
     public void process(UUID jobId) {
-        Optional<MediaJobLeaseService.ClaimedJob> claimedOpt = leaseService.claim(jobId);
+        Optional<ClaimedJob> claimedOpt = leaseService.claim(jobId);
         if (claimedOpt.isEmpty()) {
             return;
         }
 
-        MediaJobLeaseService.ClaimedJob claimed = claimedOpt.get();
+        ClaimedJob claimed = claimedOpt.get();
         MediaUpload upload = claimed.upload();
         UUID leaseToken = claimed.leaseToken();
         AtomicBoolean leaseAlive = new AtomicBoolean(true);
@@ -121,7 +124,7 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
             ensureLeaseAlive(leaseAlive);
 
             // Bước 5: Ghi sổ cái MediaObject TRƯỚC khi PUT từng thành phẩm lên MinIO
-            List<MediaJobLeaseService.PublishedObject> published = publishArtifacts(upload, leaseToken, artifacts);
+            List<PublishedObject> published = publishArtifacts(upload, leaseToken, artifacts);
             ensureLeaseAlive(leaseAlive);
 
             // Bước 6: Commit READY nguyên tử
@@ -174,9 +177,9 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
         return results;
     }
 
-    private List<MediaJobLeaseService.PublishedObject> publishArtifacts(
+    private List<PublishedObject> publishArtifacts(
             MediaUpload upload, UUID attemptToken, List<RenderedArtifact> artifacts) {
-        List<MediaJobLeaseService.PublishedObject> published = new ArrayList<>(artifacts.size());
+        List<PublishedObject> published = new ArrayList<>(artifacts.size());
 
         for (RenderedArtifact artifact : artifacts) {
             boolean isPublicListingMedia = upload.getPurpose() == UploadPurpose.LISTING
@@ -191,7 +194,7 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
             UUID objectId = leaseService.registerCandidate(
                     upload.getId(), bucket, key, artifact.role(), attemptToken, artifact);
             storage.write(bucket, key, artifact.file(), artifact.mimeType(), isPublicListingMedia);
-            published.add(new MediaJobLeaseService.PublishedObject(objectId, artifact.role(), bucket, key, artifact));
+            published.add(new PublishedObject(objectId, artifact.role(), bucket, key, artifact));
         }
         return published;
     }
@@ -221,6 +224,4 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
         } catch (IOException ignored) {
         }
     }
-
-    private static final class LeaseLostException extends RuntimeException {}
 }

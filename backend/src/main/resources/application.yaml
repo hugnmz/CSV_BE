@@ -22,6 +22,10 @@ spring:
       idle-timeout: 600000
       max-lifetime: 1800000
 
+  rabbitmq:
+    publisher-confirm-type: correlated
+    publisher-returns: true
+
   flyway:
     enabled: true
     baseline-on-migrate: true
@@ -38,8 +42,7 @@ spring:
 management:
   health:
     rabbit:
-      # Chỉ kiểm tra kết nối RabbitMQ khi pipeline media mới được bật
-      enabled: ${MEDIA_UPLOAD_ENABLED:false}
+      enabled: ${CHAT_RABBIT_ENABLED:true}
   endpoints:
     web:
       exposure:
@@ -58,9 +61,14 @@ logging:
     org.hibernate.SQL: WARN
     org.hibernate.orm.jdbc.bind: OFF
 
-# Dùng chung cho dev/prod; chỉ bật peer khi durable chat và signaling đã sẵn sàng.
 app:
   chat:
+    rabbit:
+      enabled: ${CHAT_RABBIT_ENABLED:true}
+      shards: ${CHAT_RABBIT_SHARDS:4}
+      batch-size: ${CHAT_RABBIT_BATCH_SIZE:100}
+      batch-timeout-ms: ${CHAT_RABBIT_BATCH_TIMEOUT_MS:500}
+      confirm-timeout-ms: ${CHAT_RABBIT_CONFIRM_TIMEOUT_MS:3000}
     attachments:
       enabled: ${CHAT_ATTACHMENTS_ENABLED:false}
       bucket: ${CHAT_ATTACHMENT_BUCKET:chat-private}
@@ -77,14 +85,20 @@ app:
       max-owner-groups-per-account: ${CHAT_MAX_OWNER_GROUPS_PER_ACCOUNT:4}
       max-sessions: ${CHAT_MAX_SESSIONS:10000}
       max-peer-links: ${CHAT_MAX_PEER_LINKS:10000}
-      max-peer-links-per-session: ${CHAT_MAX_PEER_LINKS_PER_SESSION:4}
+      max-peer-links-per-session: ${CHAT_MAX_PEER_LINKS_PER_SESSION:8}
       turn-urls: ${CHAT_TURN_URLS:}
       turn-shared-secret: ${CHAT_TURN_SHARED_SECRET:}
       turn-credential-ttl: ${CHAT_TURN_CREDENTIAL_TTL:10m}
       turn-control-enabled: ${CHAT_TURN_CONTROL_ENABLED:false}
       turn-control-url: ${CHAT_TURN_CONTROL_URL:}
+    call:
+      enabled: ${CHAT_CALL_ENABLED:false}
+      direct-default: ${CHAT_CALL_DIRECT_DEFAULT:true}
+      ringing-timeout: ${CHAT_CALL_RINGING_TIMEOUT:30s}
+      max-duration: ${CHAT_CALL_MAX_DURATION:60m}
+      max-concurrent-calls: ${CHAT_CALL_MAX_CONCURRENT_CALLS:2000}
+      invites-per-minute: ${CHAT_CALL_INVITES_PER_MINUTE:6}
 
-  # Pipeline upload & xử lý media/file thống nhất (mặc định tắt để giữ nguyên luồng cũ).
   media:
     enabled: ${MEDIA_UPLOAD_ENABLED:false}
     api-enabled: ${MEDIA_API_ENABLED:true}

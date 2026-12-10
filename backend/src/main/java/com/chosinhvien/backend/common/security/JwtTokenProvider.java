@@ -1,35 +1,49 @@
 package com.chosinhvien.backend.common.security;
 
-import io.jsonwebtoken.*;
+import com.chosinhvien.backend.common.security.model.VerifiedAccessToken;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+import javax.crypto.SecretKey;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Component;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
-import java.time.*;
-import java.util.Date;
-import java.util.UUID;
-import java.util.stream.Collectors;
-
 @Slf4j
 @Component
 public class JwtTokenProvider {
+
     private final AccessTokenRevocations revocations;
-    @org.springframework.beans.factory.annotation.Autowired
-    public JwtTokenProvider(AccessTokenRevocations revocations) { this.revocations = revocations; }
-    protected JwtTokenProvider() { this.revocations = null; }
 
     @Value("${jwt.secret}")
     private String jwtSecret;
 
-    @Value("${jwt.expiration-ms}") // 15 phút
+    @Value("${jwt.expiration-ms}")
     private long jwtExpirationMs;
+
     @Value("${jwt.refresh-expiration-ms}")
     private long refreshExpirationMs;
+
+    @Autowired
+    public JwtTokenProvider(AccessTokenRevocations revocations) {
+        this.revocations = revocations;
+    }
+
+    protected JwtTokenProvider() {
+        this.revocations = null;
+    }
 
     private SecretKey getSigningKey() {
         try {
@@ -46,10 +60,10 @@ public class JwtTokenProvider {
     }
 
     public String generateAccessToken(UserPrincipal userPrincipal, UUID sessionId) {
-        Instant now =Instant.now();
+        Instant now = Instant.now();
         Instant expiryDate = now.plusMillis(jwtExpirationMs);
 
-        var roles = userPrincipal.getAuthorities().stream()
+        List<String> roles = userPrincipal.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .toList();
 
@@ -92,63 +106,69 @@ public class JwtTokenProvider {
         return false;
     }
 
-    public record VerifiedAccessToken(
-            UUID userId,
-            Instant expiresAt,
-            String fingerprint,
-            UUID sessionId
-    ) {
-        public VerifiedAccessToken(UUID userId, Instant expiresAt) { this(userId, expiresAt, null, null); }
-    }
-
     public VerifiedAccessToken verifyAccessToken(String token) {
-        if (token == null || token.length() > 8192) throw new IllegalArgumentException("Invalid access token");
+        if (token == null || token.length() > 8192) {
+            throw new IllegalArgumentException("Invalid access token");
+        }
+
         Claims claims = Jwts.parser()
                 .verifyWith(getSigningKey())
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
 
-        if (claims.getSubject() == null ||
-                claims.getExpiration() == null) {
-            throw new IllegalArgumentException(
-                    "Token is missing required claims"
-            );
+        if (claims.getSubject() == null || claims.getExpiration() == null) {
+            throw new IllegalArgumentException("Token is missing required claims");
         }
 
         Instant expiresAt = claims.getExpiration().toInstant();
-
         if (!Instant.now().isBefore(expiresAt)) {
             throw new IllegalArgumentException("Token expired");
         }
 
-        UUID sessionId = claims.get("sid", String.class) == null ? null : UUID.fromString(claims.get("sid", String.class));
-        String fingerprint = org.apache.commons.codec.digest.DigestUtils.sha256Hex(token);
+        String rawSession = claims.get("sid", String.class);
+        UUID sessionId = rawSession == null ? null : UUID.fromString(rawSession);
+        String fingerprint = DigestUtils.sha256Hex(token);
+
         if (revocations != null && revocations.revoked(fingerprint, sessionId)) {
             throw new IllegalArgumentException("Access token revoked");
         }
+
         return new VerifiedAccessToken(
                 UUID.fromString(claims.getSubject()),
-                expiresAt, fingerprint, sessionId
+                expiresAt,
+                fingerprint,
+                sessionId
         );
     }
 
     public void revokeAccessToken(String raw) {
-        if (raw == null || !raw.startsWith("Bearer ") || raw.length() > 8200) return;
+        if (raw == null || !raw.startsWith("Bearer ") || raw.length() > 8200) {
+            return;
+        }
+
         String token = raw.substring(7);
+
         try {
-            Claims claims = Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(token).getPayload();
-            UUID session = claims.get("sid", String.class) == null ? null : UUID.fromString(claims.get("sid", String.class));
+            Claims claims = Jwts.parser()
+                    .verifyWith(getSigningKey())
+                    .build()
+                    .parseSignedClaims(token)
+                    .getPayload();
+
+            String rawSession = claims.get("sid", String.class);
+            UUID session = rawSession == null ? null : UUID.fromString(rawSession);
+
             if (revocations != null && claims.getExpiration() != null) {
                 Instant until = claims.getExpiration().toInstant();
                 if (session != null && until.isBefore(Instant.now().plusMillis(refreshExpirationMs))) {
                     until = Instant.now().plusMillis(refreshExpirationMs);
                 }
-                revocations.revoke(org.apache.commons.codec.digest.DigestUtils.sha256Hex(token), session, until);
+
+                revocations.revoke(DigestUtils.sha256Hex(token), session, until);
             }
-        } catch (JwtException | IllegalArgumentException invalid) {
-            // Logout remains idempotent for already expired/invalid bearer tokens.
+        } catch (JwtException | IllegalArgumentException ignored) {
+            return;
         }
     }
 }
-

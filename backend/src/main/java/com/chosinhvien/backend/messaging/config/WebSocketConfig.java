@@ -6,8 +6,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
@@ -17,8 +20,7 @@ import org.springframework.web.socket.config.annotation.WebSocketTransportRegist
 @Configuration
 @EnableWebSocketMessageBroker
 @RequiredArgsConstructor
-public class WebSocketConfig
-        implements WebSocketMessageBrokerConfigurer {
+public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final JwtChannelInterceptor jwtChannelInterceptor;
     private final WebSocketMdcInterceptor webSocketMdcInterceptor;
@@ -29,9 +31,7 @@ public class WebSocketConfig
 
     @Bean
     public ThreadPoolTaskScheduler chatHeartbeatScheduler() {
-        ThreadPoolTaskScheduler scheduler =
-                new ThreadPoolTaskScheduler();
-
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(1);
         scheduler.setThreadNamePrefix("chat-heartbeat-");
         scheduler.setRemoveOnCancelPolicy(true);
@@ -40,68 +40,39 @@ public class WebSocketConfig
     }
 
     @Override
-    public void configureMessageBroker(
-            MessageBrokerRegistry registry
-    ) {
-
-        // đinh tuyến tin nhắn trong RAM, đẩy tin nhắn tới các kênh bắt đầu bằng queue
+    public void configureMessageBroker(MessageBrokerRegistry registry) {
         registry.enableSimpleBroker("/queue")
                 .setTaskScheduler(chatHeartbeatScheduler())
                 .setHeartbeatValue(new long[]{10_000, 10_000});
 
-        // các gói tin gửi lên có prefix app dc định tuyến vào @MessageMapping
         registry.setApplicationDestinationPrefixes("/app");
-
-        // cho phép gửi tin nhắn riêng từng user
         registry.setUserDestinationPrefix("/user");
-
-        // đúng thứ tự tin nhắn
         registry.setPreservePublishOrder(true);
     }
 
-
     @Override
-    public void registerStompEndpoints(
-            StompEndpointRegistry registry
-    ) {
-        // SUBSCRIBE phải hoàn tất trước REGISTER/SIGNAL của cùng phiên.
+    public void registerStompEndpoints(StompEndpointRegistry registry) {
         registry.setPreserveReceiveOrder(true);
-        String[] origins = Arrays.stream(
-                        allowedOrigins.split(",")
-                )
+
+        String[] origins = Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
                 .filter(value -> !value.isEmpty())
                 .toArray(String[]::new);
 
-        if (origins.length == 0 ||
-                Arrays.stream(origins)
-                        .anyMatch(value -> value.contains("*"))) {
-            throw new IllegalStateException(
-                    "Chat requires explicit allowed origins"
-            );
+        if (origins.length == 0 || Arrays.stream(origins).anyMatch(value -> value.contains("*"))) {
+            throw new IllegalStateException("Chat requires explicit allowed origins");
         }
 
-        // Frontend hiện sử dụng native WebSocket, không dùng SockJS.
-        registry.addEndpoint("/ws")
-                .setAllowedOrigins(origins);
-    }
-
-
-    // chặn interceptor khi stomp gửi lên
-    @Override
-    public void configureClientInboundChannel(
-            ChannelRegistration registration
-    ) {
-        registration.interceptors(
-                jwtChannelInterceptor,
-                webSocketMdcInterceptor
-        );
+        registry.addEndpoint("/ws").setAllowedOrigins(origins);
     }
 
     @Override
-    public void configureWebSocketTransport(
-            WebSocketTransportRegistration registration
-    ) {
+    public void configureClientInboundChannel(ChannelRegistration registration) {
+        registration.interceptors(jwtChannelInterceptor, webSocketMdcInterceptor);
+    }
+
+    @Override
+    public void configureWebSocketTransport(WebSocketTransportRegistration registration) {
         registration
                 .addDecoratorFactory(sockets::decorate)
                 .setMessageSizeLimit(64 * 1024)
@@ -110,10 +81,13 @@ public class WebSocketConfig
                 .setTimeToFirstMessage(10_000);
     }
 
-    @Override public void configureClientOutboundChannel(ChannelRegistration registration) {
-        registration.interceptors(new org.springframework.messaging.support.ChannelInterceptor() {
-            @Override public org.springframework.messaging.Message<?> preSend(org.springframework.messaging.Message<?> message,
-                    org.springframework.messaging.MessageChannel channel) { return sockets.outbound(message); }
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(new ChannelInterceptor() {
+            @Override
+            public Message<?> preSend(Message<?> message, MessageChannel channel) {
+                return sockets.outbound(message);
+            }
         });
     }
 }

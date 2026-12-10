@@ -1,33 +1,31 @@
 package com.chosinhvien.backend.messaging.service.impl;
 
+import com.chosinhvien.backend.messaging.enums.SessionSendResult;
 import com.chosinhvien.backend.messaging.service.ExactSessionSender;
+import java.util.Set;
+import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
-import org.springframework.messaging.simp.user.*;
+import org.springframework.messaging.simp.user.DefaultUserDestinationResolver;
+import org.springframework.messaging.simp.user.SimpSession;
+import org.springframework.messaging.simp.user.SimpUser;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
+import org.springframework.messaging.simp.user.UserDestinationResult;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.stereotype.Service;
 
-import java.util.Set;
-import java.util.UUID;
-/**
- * Adapter riêng cho simple broker của project hiện tại.
- *
- * Không gửi theo username rồi kỳ vọng header session luôn ngăn broadcast.
- * Resolve một đích session cụ thể, sau đó gửi trực tiếp vào đích đã resolve.
- */
 @Service
-@ConditionalOnProperty(
-        name = "app.chat.peer.enabled",
-        havingValue = "true"
-)
+@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class ExactSessionSenderImpl implements ExactSessionSender {
 
-    private static final String SIGNAL_QUEUE =
-            "/queue/webrtc-signals";
+    public static final String WEBRTC_SIGNAL_QUEUE = "/queue/webrtc-signals";
+    public static final String CALL_SIGNAL_QUEUE = "/queue/call-signals";
+    private static final Set<String> ALLOWED_QUEUES = Set.of(WEBRTC_SIGNAL_QUEUE, CALL_SIGNAL_QUEUE);
+
     private final SimpMessagingTemplate messagingTemplate;
     private final SimpUserRegistry userRegistry;
     private final DefaultUserDestinationResolver resolver;
@@ -38,66 +36,106 @@ public class ExactSessionSenderImpl implements ExactSessionSender {
     ) {
         this.messagingTemplate = messagingTemplate;
         this.userRegistry = userRegistry;
-
-        this.resolver =
-                new DefaultUserDestinationResolver(userRegistry);
+        this.resolver = new DefaultUserDestinationResolver(userRegistry);
     }
 
     @Override
-    public Result send(UUID targetAccountId, String targetStompSessionId, Object payload) {
-        if(targetAccountId == null || targetStompSessionId == null
-                || targetStompSessionId.isBlank() || payload == null){
-            throw new IllegalArgumentException(
-                    "Missing exact-session target or payload"
-            );
+    public SessionSendResult send(UUID targetAccountId, String targetStompSessionId, Object payload) {
+        return sendToQueue(targetAccountId, targetStompSessionId, WEBRTC_SIGNAL_QUEUE, payload);
+    }
+
+    @Override
+    public SessionSendResult sendToQueue(
+            UUID targetAccountId,
+            String targetStompSessionId,
+            String queueDestination,
+            Object payload
+    ) {
+        if (targetAccountId == null
+                || targetStompSessionId == null
+                || targetStompSessionId.isBlank()
+                || queueDestination == null
+                || !ALLOWED_QUEUES.contains(queueDestination)
+                || payload == null) {
+            throw new IllegalArgumentException("Invalid exact-session target or queue destination");
         }
 
-        // mapping account -> Stomp session
         SimpUser user = userRegistry.getUser(targetAccountId.toString());
-
-        if(user == null ){
-            return Result.TARGET_SESSION_GONE;
+        if (user == null) {
+            return SessionSendResult.TARGET_SESSION_GONE;
         }
 
         SimpSession session = user.getSession(targetStompSessionId);
-
-        if(session == null){
-            return Result.TARGET_SESSION_GONE;
+        if (session == null) {
+            return SessionSendResult.TARGET_SESSION_GONE;
         }
 
-        // khi user của destination trùng với simpSessionId -> resolver chọn chính session đó, ko lookup toàn bộ các session của username
+        return deliverToSession(targetStompSessionId, queueDestination, payload);
+    }
 
+    @Override
+    public int broadcastToAccount(UUID targetAccountId, String queueDestination, Object payload) {
+        return broadcastToAccountExcept(targetAccountId, null, queueDestination, payload);
+    }
+
+    @Override
+    public int broadcastToAccountExcept(
+            UUID targetAccountId,
+            String excludedStompSessionId,
+            String queueDestination,
+            Object payload
+    ) {
+        if (targetAccountId == null
+                || queueDestination == null
+                || !ALLOWED_QUEUES.contains(queueDestination)
+                || payload == null) {
+            throw new IllegalArgumentException("Invalid broadcast target or queue destination");
+        }
+
+        SimpUser user = userRegistry.getUser(targetAccountId.toString());
+        if (user == null) {
+            return 0;
+        }
+
+        int delivered = 0;
+
+        for (SimpSession session : Set.copyOf(user.getSessions())) {
+            String sessionId = session.getId();
+            if (excludedStompSessionId != null && excludedStompSessionId.equals(sessionId)) {
+                continue;
+            }
+            if (deliverToSession(sessionId, queueDestination, payload) == SessionSendResult.ACCEPTED) {
+                delivered++;
+            }
+        }
+
+        return delivered;
+    }
+
+    private SessionSendResult deliverToSession(String stompSessionId, String queueDestination, Object payload) {
         SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
-
-        accessor.setSessionId(targetStompSessionId);
-        accessor.setDestination("/user/" + targetStompSessionId + SIGNAL_QUEUE);
+        accessor.setSessionId(stompSessionId);
+        accessor.setDestination("/user/" + stompSessionId + queueDestination);
 
         Message<byte[]> routingMessage = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
-
-        // dich ra đích gửi
         UserDestinationResult resolved = resolver.resolveDestination(routingMessage);
 
-        if(resolved == null) return Result.TARGET_SESSION_GONE;
+        if (resolved == null) {
+            return SessionSendResult.TARGET_SESSION_GONE;
+        }
 
-        Set<String> destinations =
-                resolved.getTargetDestinations();
+        Set<String> destinations = resolved.getTargetDestinations();
+        if (destinations.size() != 1) {
+            throw new IllegalStateException("Exact-session resolution must produce one destination");
+        }
 
+        String destination = destinations.iterator().next();
 
-        if(destinations.size() != 1) throw new IllegalStateException(
-                "Exact-session resolution must produce one destination"
-        );
-
-        String destination =
-                destinations.iterator().next();
-
-        // gửi vào đích broker đã đc resolve(ko dc resolve lại nếu bị drop)
-
-        try{
-            messagingTemplate.convertAndSend( destination, payload);
-
-            return Result.ACCEPTED; //  accepted ko có nghĩa là RTC connected, user vẫn cần timeout cho offer/answer và check status
-        }catch (MessagingException exception) {
-            return Result.TARGET_SESSION_GONE;
+        try {
+            messagingTemplate.convertAndSend(destination, payload);
+            return SessionSendResult.ACCEPTED;
+        } catch (MessagingException ex) {
+            return SessionSendResult.TARGET_SESSION_GONE;
         }
     }
 }

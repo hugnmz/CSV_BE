@@ -159,7 +159,7 @@ jobs:
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
-          DEPLOY_B64=$(tar -C deploy -czf - docker-compose.aws.yml Caddyfile deploy-ec2.sh backup-postgres.sh restore-postgres.sh sql | base64 -w0)
+          DEPLOY_B64=$(tar -C deploy -czf - docker-compose.aws.yml Caddyfile deploy-ec2.sh backup-postgres.sh restore-postgres.sh | base64 -w0)
 
           jq -n \
             --arg b64 "$DEPLOY_B64" \

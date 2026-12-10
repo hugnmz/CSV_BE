@@ -21,15 +21,17 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       timeout: 2000ms
-
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
   elasticsearch:
     uris: http://localhost:9200
     username: elastic
     password: 12345678a@
     connection-timeout: 5s
     socket-timeout: 30s
-
-  # Upload size: ảnh max 10MB, video max 100MB
   servlet:
     multipart:
       max-file-size: 10MB
@@ -47,8 +49,8 @@ server:
 
 jwt:
   secret: ${JWT_SECRET:dGhpc19pc19hX3Zlcnlfc2VjdXJlX2Jhc2U2NF9zZWNyZXRfa2V5X2Zvcl9qd3Rfc2lnbmluZ18xMjM0NTY=}
-  expiration-ms: 900000 # 15 phút
-  refresh-expiration-ms: 604800000 # 7 ngày
+  expiration-ms: 900000
+  refresh-expiration-ms: 604800000
 
 google:
   oauth:
@@ -59,5 +61,7 @@ google:
 app:
   cookie-secure: false
   chat:
-    durable-enabled: ${CHAT_DURABLE_ENABLED:false}
     allowed-origins: ${CHAT_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+    peer:
+      turn-urls: ${CHAT_TURN_URLS:turn:localhost:3478?transport=udp,turn:localhost:3478?transport=tcp}
+      turn-shared-secret: ${CHAT_TURN_SHARED_SECRET:dev-coturn-shared-secret-at-least-32-chars}

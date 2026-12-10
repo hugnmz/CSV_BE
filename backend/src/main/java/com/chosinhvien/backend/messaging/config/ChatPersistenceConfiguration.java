@@ -1,6 +1,8 @@
 package com.chosinhvien.backend.messaging.config;
 
+import com.chosinhvien.backend.messaging.rabbit.ChatRabbitProperties;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,43 +14,50 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @EnableScheduling
 @EnableConfigurationProperties({
         ChatProperties.class,
+        ChatRabbitProperties.class,
         PeerProperties.class,
+        CallProperties.class,
         ChatAttachmentProperties.class
 })
 public class ChatPersistenceConfiguration {
+
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.chat.peer.turn-control-enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "app.chat.peer.turn-control-enabled", havingValue = "true")
     ThreadPoolTaskScheduler turnControlScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1); scheduler.setThreadNamePrefix("turn-control-"); return scheduler;
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("turn-control-");
+        return scheduler;
     }
+
     @Bean
     ThreadPoolTaskScheduler chatAuthScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1); scheduler.setThreadNamePrefix("chat-auth-"); return scheduler;
-    }
-    @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.chat.attachments.enabled", havingValue = "true")
-    ThreadPoolTaskScheduler chatAttachmentScheduler() {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1); scheduler.setThreadNamePrefix("chat-attachment-");
-        scheduler.setWaitForTasksToCompleteOnShutdown(true); scheduler.setAwaitTerminationSeconds(5);
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("chat-auth-");
         return scheduler;
     }
+
     @Bean
-    ThreadPoolTaskScheduler chatOutboxScheduler() {
-        // Tách luồng outbox khỏi scheduler heartbeat. Đợi tác vụ đang chạy trong giới hạn
-        // khi tắt ứng dụng, tránh dừng process ngay giữa một lần dispatch.
+    ThreadPoolTaskScheduler callSessionScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(2);
+        scheduler.setThreadNamePrefix("call-session-");
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.chat.attachments.enabled", havingValue = "true")
+    ThreadPoolTaskScheduler chatAttachmentScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("chat-outbox-");
+        scheduler.setThreadNamePrefix("chat-attachment-");
         scheduler.setWaitForTasksToCompleteOnShutdown(true);
         scheduler.setAwaitTerminationSeconds(5);
         return scheduler;
     }
 
-    // BeanPostProcessor static cấu hình timeout mà không inject sớm SimpMessagingTemplate
-    // vào cấu hình WebSocket, tránh vòng phụ thuộc khi Spring đang tạo broker.
     @Bean
     static BeanPostProcessor chatMessagingTimeout() {
         return new BeanPostProcessor() {
@@ -61,7 +70,4 @@ public class ChatPersistenceConfiguration {
             }
         };
     }
-
-
-
 }

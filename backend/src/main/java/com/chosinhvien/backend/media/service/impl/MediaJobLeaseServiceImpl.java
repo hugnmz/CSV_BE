@@ -8,6 +8,8 @@ import com.chosinhvien.backend.media.entity.MediaJob;
 import com.chosinhvien.backend.media.entity.MediaObject;
 import com.chosinhvien.backend.media.entity.MediaOutbox;
 import com.chosinhvien.backend.media.entity.MediaUpload;
+import com.chosinhvien.backend.media.model.ClaimedJob;
+import com.chosinhvien.backend.media.model.PublishedObject;
 import com.chosinhvien.backend.media.repository.*;
 import com.chosinhvien.backend.media.service.ChatUploadBridge;
 import com.chosinhvien.backend.media.service.MediaJobLeaseService;

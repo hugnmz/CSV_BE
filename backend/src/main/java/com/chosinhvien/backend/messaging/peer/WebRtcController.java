@@ -5,15 +5,25 @@ import com.chosinhvien.backend.common.http.ResponseBuilder;
 import com.chosinhvien.backend.common.security.UserPrincipal;
 import com.chosinhvien.backend.messaging.config.ChatAuthenticationToken;
 import com.chosinhvien.backend.messaging.exception.PeerCommandException;
+import com.chosinhvien.backend.messaging.peer.dto.ConsentCommand;
+import com.chosinhvien.backend.messaging.peer.dto.CreateLinkCommand;
+import com.chosinhvien.backend.messaging.peer.dto.LinkAuth;
+import com.chosinhvien.backend.messaging.peer.dto.LinkView;
+import com.chosinhvien.backend.messaging.peer.dto.OwnerCommand;
+import com.chosinhvien.backend.messaging.peer.dto.OwnerState;
+import com.chosinhvien.backend.messaging.peer.dto.PeerCredentials;
+import com.chosinhvien.backend.messaging.peer.dto.PeerEvent;
+import com.chosinhvien.backend.messaging.peer.dto.RegisterCommand;
+import com.chosinhvien.backend.messaging.peer.dto.SignalCommand;
+import com.chosinhvien.backend.messaging.peer.model.PeerSession;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.messaging.Message;
-import java.util.UUID;
-
 import jakarta.validation.Valid;
-
+import java.security.Principal;
+import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.messaging.Message;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -25,17 +35,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.security.Principal;
-
-import static com.chosinhvien.backend.messaging.peer.PeerProtocol.*;
-import static com.chosinhvien.backend.messaging.peer.PeerSessionRegistry.Session;
-
 @RestController
 @RequestMapping("/api/v1/webrtc")
-@ConditionalOnProperty(
-        name = "app.chat.peer.enabled",
-        havingValue = "true"
-)
+@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class WebRtcController {
 
     private final PeerSessionRegistry sessions;
@@ -56,87 +58,52 @@ public class WebRtcController {
     }
 
     @MessageMapping("/webrtc.register")
-    @SendToUser(
-            value = "/queue/webrtc-signals",
-            broadcast = false
-    )
-    public Event register(
+    @SendToUser(value = "/queue/webrtc-signals", broadcast = false)
+    public PeerEvent register(
             @Valid RegisterCommand command,
             @Header("simpSessionId") String stompId,
             Principal principal
     ) {
-        ChatAuthenticationToken authentication =
-                authentication(principal);
+        ChatAuthenticationToken authentication = authentication(principal);
+        PeerSession session = sessions.register(authentication, stompId, command.ownerGroupId());
 
-        Session session = sessions.register(
-                authentication,
-                stompId,
-                command.ownerGroupId()
-        );
-
-        return Event.success(
-                "REGISTERED",
-                command.requestId(),
-                state(session)
-        );
+        return PeerEvent.success("REGISTERED", command.requestId(), state(session));
     }
 
     @MessageMapping("/webrtc.heartbeat")
-    @SendToUser(
-            value = "/queue/webrtc-signals",
-            broadcast = false
-    )
-    public Event heartbeat(
+    @SendToUser(value = "/queue/webrtc-signals", broadcast = false)
+    public PeerEvent heartbeat(
             @Valid OwnerCommand command,
             @Header("simpSessionId") String stompId,
             Principal principal
     ) {
-        Session session = stompSession(
-                principal,
-                stompId,
-                command
-        );
-
+        PeerSession session = stompSession(principal, stompId, command);
         sessions.heartbeat(session);
 
-        return Event.success(
-                "HEARTBEAT",
-                command.requestId(),
-                state(session)
-        );
+        return PeerEvent.success("HEARTBEAT", command.requestId(), state(session));
     }
 
     @MessageMapping("/webrtc.release")
-    @SendToUser(
-            value = "/queue/webrtc-signals",
-            broadcast = false
-    )
-    public Event release(
+    @SendToUser(value = "/queue/webrtc-signals", broadcast = false)
+    public PeerEvent release(
             @Valid OwnerCommand command,
             @Header("simpSessionId") String stompId,
             Principal principal
     ) {
-        sessions.release(
-                stompSession(principal, stompId, command)
-        );
+        sessions.release(stompSession(principal, stompId, command));
 
-        return Event.success("ACK", command.requestId(), null);
+        return PeerEvent.success("ACK", command.requestId(), null);
     }
 
     @MessageMapping("/webrtc.signal")
-    @SendToUser(
-            value = "/queue/webrtc-signals",
-            broadcast = false
-    )
-    public Event signal(
+    @SendToUser(value = "/queue/webrtc-signals", broadcast = false)
+    public PeerEvent signal(
             @Valid SignalCommand command,
             @Header("simpSessionId") String stompId,
             Principal principal
     ) {
-        ChatAuthenticationToken authentication =
-                authentication(principal);
-
-        Session session = sessions.requireStomp(
+        ChatAuthenticationToken authentication = authentication(principal);
+        PeerSession session = sessions.requireStomp(
                 authentication.getPrincipal().getId(),
                 stompId,
                 command.auth().sessionId(),
@@ -145,7 +112,7 @@ public class WebRtcController {
 
         links.signal(session, command);
 
-        return Event.success("ACK", command.requestId(), null);
+        return PeerEvent.success("ACK", command.requestId(), null);
     }
 
     @PostMapping("/peer-links")
@@ -154,24 +121,22 @@ public class WebRtcController {
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateLinkCommand command
     ) {
-        Session session = sessions.require(
+        PeerSession session = sessions.require(
                 principal.getId(),
                 command.sessionId(),
                 command.ownerGeneration()
         );
 
-        return noStore(
-                links.create(session, command.conversationId())
-        );
+        return noStore(links.create(session, command.conversationId()));
     }
 
     @PostMapping("/credentials")
     @PreAuthorize("hasAuthority('CHAT_SEND')")
-    public ResponseEntity<ApiResponse<Credentials>> credentials(
+    public ResponseEntity<ApiResponse<PeerCredentials>> credentials(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody LinkAuth command
     ) {
-        Session session = sessions.require(
+        PeerSession session = sessions.require(
                 principal.getId(),
                 command.sessionId(),
                 command.ownerGeneration()
@@ -186,7 +151,7 @@ public class WebRtcController {
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody ConsentCommand command
     ) {
-        Session session = sessions.require(
+        PeerSession session = sessions.require(
                 principal.getId(),
                 command.auth().sessionId(),
                 command.auth().ownerGeneration()
@@ -195,50 +160,33 @@ public class WebRtcController {
         return noStore(links.consent(session, command));
     }
 
-    /**
-     * Không trả exception message/SDP/candidate vào response.
-     * Frame lỗi không parse được requestId sẽ làm client hủy các request đang chờ.
-     */
     @MessageExceptionHandler(Exception.class)
-    @SendToUser(
-            value = "/queue/webrtc-signals",
-            broadcast = false
-    )
-    public Event error(Exception exception, Message<?> message) {
+    @SendToUser(value = "/queue/webrtc-signals", broadcast = false)
+    public PeerEvent error(Exception exception, Message<?> message) {
         UUID requestId = null;
+
         try {
             if (message.getPayload() instanceof byte[] bytes && bytes.length <= 65536) {
                 String id = objectMapper.readTree(bytes).path("requestId").asText();
                 requestId = UUID.fromString(id);
             }
         } catch (Exception ignored) {
-            // Không log raw command, SDP hoặc credential.
+            requestId = null;
         }
+
         if (exception instanceof PeerCommandException peer) {
-            return Event.error(
-                    requestId,
-                    peer.getPeerErrorCode(),
-                    peer.isRetryable()
-            );
+            return PeerEvent.error(requestId, peer.getPeerErrorCode(), peer.isRetryable());
         }
 
-        return Event.error(requestId, "PEER_COMMAND_REJECTED", false);
+        return PeerEvent.error(requestId, "PEER_COMMAND_REJECTED", false);
     }
 
-    private OwnerState state(Session session) {
-        return new OwnerState(
-                sessions.view(session),
-                links.active(session)
-        );
+    private OwnerState state(PeerSession session) {
+        return new OwnerState(sessions.view(session), links.active(session));
     }
 
-    private Session stompSession(
-            Principal principal,
-            String stompId,
-            OwnerCommand command
-    ) {
-        ChatAuthenticationToken authentication =
-                authentication(principal);
+    private PeerSession stompSession(Principal principal, String stompId, OwnerCommand command) {
+        ChatAuthenticationToken authentication = authentication(principal);
 
         return sessions.requireStomp(
                 authentication.getPrincipal().getId(),
@@ -248,17 +196,11 @@ public class WebRtcController {
         );
     }
 
-    private ChatAuthenticationToken authentication(
-            Principal principal
-    ) {
+    private ChatAuthenticationToken authentication(Principal principal) {
         if (!(principal instanceof ChatAuthenticationToken token)
                 || !token.isAuthenticated()
                 || token.isExpired()
-                || token.getAuthorities().stream().noneMatch(
-                authority -> "CHAT_SEND".equals(
-                        authority.getAuthority()
-                )
-        )) {
+                || token.getAuthorities().stream().noneMatch(authority -> "CHAT_SEND".equals(authority.getAuthority()))) {
             throw PeerCommandException.forbidden();
         }
 

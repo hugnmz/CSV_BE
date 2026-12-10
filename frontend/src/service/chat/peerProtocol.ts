@@ -56,6 +56,9 @@ export interface PeerPreview {
   senderId: string;
   clientMessageId: string;
   content: string;
+  kind?: 'TEXT' | 'FILE';
+  attachmentId?: string;
+  createdAt?: string;
 }
 
 export class PeerError extends Error {

@@ -53,8 +53,11 @@ export class PeerRuntime {
     usePeerStore.setState({ enabled });
     this.restartOwner();
   }
+  sendChat(payload: { conversationId: string; clientMessageId: string; content: string; attachmentId?: string }, createdAt?: string): void {
+    if (this.isOwner()) this.manager?.sendChat(payload, createdAt);
+  }
   preview(payload: { conversationId: string; clientMessageId: string; content: string }): void {
-    if (this.isOwner()) this.manager?.preview(payload);
+    this.sendChat(payload);
   }
   notifyQueued(): void { this.channel?.postMessage('OUTBOX_CHANGED'); if (this.canFlush) this.onWake?.(); }
   offerFile(file: File, attachment: ChatAttachment): boolean {

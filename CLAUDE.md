@@ -42,18 +42,20 @@ Packages under `com.chosinhvien.backend` are organized by domain: `auth`, `accou
 
 Hibernate is set to `ddl-auto: validate`, so every schema change needs a new `V{n}__*.sql` in `backend/src/main/resources/db/migration`. Never edit a migration that is already versioned. Migrations that create indexes concurrently need a sibling `.sql.conf` containing `executeInTransaction=false` (see V7 and V8). Follow Expand-and-Contract so migrations stay backward-compatible with the previous image during rollback (`DROP`/`RENAME`/`ALTER TYPE` are blocked in CI unless explicitly opted in with `-- allow-breaking-migration`).
 
-### Feature flags & external Coturn
+### Feature flags, RabbitMQ Chat & Coturn
 
-Feature flags default to off and live in `application.yaml` under `app.chat.*` and `app.media.*`:
+Chat realtime uses pure WebRTC Mesh P2P (`RTCDataChannel` for chat/files, dedicated `RTCPeerConnection` for 1-1 Video/Audio Call) with Persistent STOMP `/ws` strictly for signaling (`/user/queue/webrtc-signals`, `/user/queue/call-signals`). Message persistence runs asynchronously via Browser IndexedDB → `POST /api/v1/chat/messages/batch` → 4 Sharded RabbitMQ Quorum Queues (`chat.persist.q0..q3`, `x-single-active-consumer`) → JDBC micro-batch worker (`100` msgs / `500ms`) → PostgreSQL.
 
-- `CHAT_DURABLE_ENABLED`, `CHAT_PEER_ENABLED`, `CHAT_DIRECT_ENABLED`, `CHAT_ATTACHMENTS_ENABLED`
+Feature flags live in `application.yaml` under `app.chat.*` and `app.media.*`:
+
+- `CHAT_RABBIT_ENABLED`, `CHAT_RABBIT_SHARDS`, `CHAT_PEER_ENABLED`, `CHAT_DIRECT_ENABLED`, `CHAT_CALL_ENABLED`, `CHAT_CALL_DIRECT_DEFAULT`, `CHAT_ATTACHMENTS_ENABLED`
 - `MEDIA_UPLOAD_ENABLED`, `MEDIA_WORKER_ENABLED`
 
-For WebRTC P2P relay via external Coturn (e.g. on AWS), backend issues standard TURN REST HMAC-SHA1 credentials (`TurnCredentialService`):
-- `CHAT_PEER_ENABLED=true`
+For WebRTC P2P relay via Coturn (local `coturn-dev` in `docker-compose.dev.yml` or external AWS Coturn), backend issues standard TURN REST HMAC-SHA1 credentials (`TurnCredentialService`):
+- `CHAT_PEER_ENABLED=true`, `CHAT_DIRECT_ENABLED=true`, `CHAT_CALL_ENABLED=true`
 - `CHAT_TURN_URLS=turn:<host>:3478?transport=udp,turn:<host>:3478?transport=tcp` (or `turns:<host>:5349?transport=tcp`)
-- `CHAT_TURN_SHARED_SECRET=<same static-auth-secret as coturn>`
-- `CHAT_TURN_CONTROL_ENABLED=false` (Coturn uses short-lived credentials rather than Mini TURN's revocation endpoint)
+- `CHAT_TURN_SHARED_SECRET=<same static-auth-secret as coturn, >= 32 chars>`
+- `CHAT_TURN_CONTROL_ENABLED=false`
 
 ### Media pipeline
 
@@ -63,7 +65,7 @@ The browser uploads directly to a private MinIO quarantine bucket → Postgres o
 
 | File | Purpose |
 |---|---|
-| `docker-compose.dev.yml` | Infrastructure only (Postgres, Redis, MinIO, Elasticsearch), for running the backend from IDE or `mvnw` |
+| `docker-compose.dev.yml` | Infrastructure only (Postgres, Redis, RabbitMQ, Coturn, MinIO, Elasticsearch), for running the backend from IDE or `mvnw` |
 | `deploy/docker-compose.aws.yml` | Production stack on EC2 (planned, see `plans/261208-0933-aws-prod-cicd-pipeline/`) |
 
-`deploy/sql/enable-durable-chat.sql` turns on `chat_rollout` for a fresh empty database. Secret files (`.env*`) are git-ignored.
+`V16__enable_unified_chat_cutover.sql` turns on `chat_rollout` automatically via Flyway. Secret files (`.env*`) are git-ignored.

@@ -1,8 +1,8 @@
 package com.chosinhvien.backend.media.storage;
 
-import com.chosinhvien.backend.media.dto.request.CompleteMultipartRequest;
+import com.chosinhvien.backend.media.dto.request.MultipartPartRequest;
 import com.chosinhvien.backend.media.dto.response.ObjectStat;
-import com.chosinhvien.backend.media.dto.response.PartUrlsResponse;
+import com.chosinhvien.backend.media.dto.response.PartUrlResponse;
 import com.chosinhvien.backend.media.dto.response.UploadCredentialsResponse;
 import com.chosinhvien.backend.media.dto.response.UploadedPart;
 import com.chosinhvien.backend.media.entity.MediaUpload;
@@ -24,7 +24,7 @@ public interface UploadObjectStorage {
     UploadCredentialsResponse credentials(MediaUpload upload, Instant expiresAt);
 
     // Sinh danh sách presigned PUT URL theo lô cho các part trong phiên multipart
-    List<PartUrlsResponse.PartUrl> partUrls(MediaUpload upload, List<Integer> partNumbers, Instant expiresAt);
+    List<PartUrlResponse> partUrls(MediaUpload upload, List<Integer> partNumbers, Instant expiresAt);
 
     // Gọi HEAD/statObject kiểm tra tệp nguồn tồn tại, kích thước và versionId (trả null nếu chưa tồn tại)
     ObjectStat stat(MediaUpload upload);
@@ -33,7 +33,7 @@ public interface UploadObjectStorage {
     List<UploadedPart> parts(MediaUpload upload);
 
     // Hoàn tất ghép các part thành object hoàn chỉnh trên quarantine
-    void complete(MediaUpload upload, List<CompleteMultipartRequest.Part> parts);
+    void complete(MediaUpload upload, List<MultipartPartRequest> parts);
 
     // Hủy phiên multipart đang dang dở trên MinIO (lũy đẳng nếu đã hủy hoặc không tồn tại)
     void abort(MediaUpload upload);

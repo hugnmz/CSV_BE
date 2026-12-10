@@ -4,8 +4,10 @@ import com.chosinhvien.backend.media.common.TransferMode;
 import com.chosinhvien.backend.media.common.UploadStatus;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
 import com.chosinhvien.backend.media.dto.request.CompleteMultipartRequest;
+import com.chosinhvien.backend.media.dto.request.MultipartPartRequest;
 import com.chosinhvien.backend.media.dto.request.PartUrlsRequest;
 import com.chosinhvien.backend.media.dto.response.MultipartStatusResponse;
+import com.chosinhvien.backend.media.dto.response.PartUrlResponse;
 import com.chosinhvien.backend.media.dto.response.PartUrlsResponse;
 import com.chosinhvien.backend.media.dto.response.UploadedPart;
 import com.chosinhvien.backend.media.entity.MediaUpload;
@@ -80,7 +82,7 @@ public class MultipartUploadServiceImpl implements MultipartUploadService {
         // Gia hạn hạn URL ký và cấp presigned PUT URL theo lô
         Instant expiresAt = clock.instant().plus(properties.getCredentialTtl());
         confirmStore.updateCredentialExpiry(ownerId, uploadId, expiresAt);
-        List<PartUrlsResponse.PartUrl> urls = storage.partUrls(upload, request.partNumbers(), expiresAt);
+        List<PartUrlResponse> urls = storage.partUrls(upload, request.partNumbers(), expiresAt);
         return new PartUrlsResponse(upload.getId(), expiresAt, urls);
     }
 
@@ -110,8 +112,8 @@ public class MultipartUploadServiceImpl implements MultipartUploadService {
         }
 
         // Kiểm tra danh sách part liên tục từ 1..N và đúng số part tối đa cho phép
-        List<CompleteMultipartRequest.Part> sorted = request.parts().stream()
-                .sorted(Comparator.comparingInt(CompleteMultipartRequest.Part::partNumber))
+        List<MultipartPartRequest> sorted = request.parts().stream()
+                .sorted(Comparator.comparingInt(MultipartPartRequest::partNumber))
                 .toList();
 
         int maxExpectedParts = expectedPartCount(upload.getSourceSize());

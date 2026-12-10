@@ -7,6 +7,7 @@ import com.chosinhvien.backend.auth.repository.UserRepository;
 import com.chosinhvien.backend.common.exception.NotFoundException;
 import com.chosinhvien.backend.common.security.UserPrincipal;
 import com.chosinhvien.backend.common.utils.CursorUtil;
+import com.chosinhvien.backend.common.utils.model.CursorData;
 import com.chosinhvien.backend.common.http.CursorPageResponse;
 import com.chosinhvien.backend.listing.service.SchoolService;
 import lombok.RequiredArgsConstructor;
@@ -51,7 +52,7 @@ public class SchoolServiceImpl implements SchoolService {
         List<User> users;
 
         if (StringUtils.hasText(cursor)) {
-            CursorUtil.CursorData cursorData = CursorUtil.decodeCursor(cursor);
+            CursorData cursorData = CursorUtil.decodeCursor(cursor);
             if (cursorData != null && cursorData.getSortValue() != null && cursorData.getId() != null) {
                 try {
                     Instant cursorCreatedAt = Instant.parse(cursorData.getSortValue());

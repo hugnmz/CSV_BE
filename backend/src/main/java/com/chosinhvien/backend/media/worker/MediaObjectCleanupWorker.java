@@ -4,6 +4,7 @@ import com.chosinhvien.backend.media.common.ObjectRole;
 import com.chosinhvien.backend.media.common.TransferMode;
 import com.chosinhvien.backend.media.entity.MediaObject;
 import com.chosinhvien.backend.media.entity.MediaUpload;
+import com.chosinhvien.backend.media.model.CleanupTarget;
 import com.chosinhvien.backend.media.repository.MediaObjectRepository;
 import com.chosinhvien.backend.media.repository.MediaUploadRepository;
 import com.chosinhvien.backend.media.storage.UploadObjectStorage;
@@ -101,6 +102,4 @@ public class MediaObjectCleanupWorker {
             }));
         }
     }
-
-    private record CleanupTarget(UUID objectId, String bucket, String objectKey, MediaUpload sourceUpload) {}
 }

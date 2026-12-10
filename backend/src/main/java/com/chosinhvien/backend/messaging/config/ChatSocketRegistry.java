@@ -1,6 +1,8 @@
 package com.chosinhvien.backend.messaging.config;
 
 import com.chosinhvien.backend.common.security.AccessTokenRevocations;
+import com.chosinhvien.backend.common.security.model.AccessTokenRevokedEvent;
+import com.chosinhvien.backend.common.security.model.RevocationSnapshot;
 import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.*;
@@ -45,7 +47,7 @@ public class ChatSocketRegistry {
         return auth != null && auth.isAuthenticated() && !auth.isExpired() ? message : null;
     }
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void revoked(AccessTokenRevocations.Revoked event) {
+    public void revoked(AccessTokenRevokedEvent event) {
         for (var entry : authentication.entrySet()) {
             ChatAuthenticationToken auth = entry.getValue();
             if ((event.fingerprint() != null && event.fingerprint().equals(auth.fingerprint()))
@@ -57,7 +59,7 @@ public class ChatSocketRegistry {
         List<Map.Entry<String, ChatAuthenticationToken>> entries = List.copyOf(authentication.entrySet());
         for (int offset = 0; offset < entries.size(); offset += 500) {
             var batch = entries.subList(offset, Math.min(offset + 500, entries.size()));
-            AccessTokenRevocations.Snapshot snapshot;
+            RevocationSnapshot snapshot;
             try {
                 snapshot = revocations.snapshot(batch.stream().map(e -> e.getValue().fingerprint()).filter(Objects::nonNull).distinct().toList(),
                         batch.stream().map(e -> e.getValue().sessionId()).filter(Objects::nonNull).distinct().toList(),

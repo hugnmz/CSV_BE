@@ -17,6 +17,7 @@ import com.chosinhvien.backend.common.http.PageResponse;
 import com.chosinhvien.backend.common.security.UserPrincipal;
 import com.chosinhvien.backend.common.utils.BotFilterUtil;
 import com.chosinhvien.backend.common.utils.CursorUtil;
+import com.chosinhvien.backend.common.utils.model.CursorData;
 import com.chosinhvien.backend.common.utils.HtmlSanitizerUtil;
 import com.chosinhvien.backend.listing.common.MarketPostStatus;
 import com.chosinhvien.backend.listing.document.MarketPostDocument;
@@ -470,7 +471,7 @@ public class ListingServiceImpl implements ListingService {
 
         // Decode cursor và áp dụng search_after nếu không phải trang đầu
         if (StringUtils.hasText(filter.getCursor())) {
-            CursorUtil.CursorData cursorData = CursorUtil.decodeCursor(filter.getCursor());
+            CursorData cursorData = CursorUtil.decodeCursor(filter.getCursor());
             if (cursorData != null && cursorData.getSortValue() != null && cursorData.getId() != null) {
                 // search_after nhận mảng các giá trị sort để tiếp tục từ vị trí cursor
                 queryBuilder.withSearchAfter(List.of(cursorData.getSortValue(), cursorData.getId().toString()));

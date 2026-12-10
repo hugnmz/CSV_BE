@@ -2,6 +2,7 @@ package com.chosinhvien.backend.media.worker;
 
 import com.chosinhvien.backend.media.config.MediaRabbitConfiguration;
 import com.chosinhvien.backend.media.dto.response.MediaJobPayload;
+import com.chosinhvien.backend.media.model.OutboxDispatch;
 import com.chosinhvien.backend.media.entity.MediaJob;
 import com.chosinhvien.backend.media.entity.MediaOutbox;
 import com.chosinhvien.backend.media.entity.MediaUpload;
@@ -147,7 +148,4 @@ public class MediaOutboxRelay {
             return false;
         }
     }
-
-    private record OutboxDispatch(
-            UUID outboxId, UUID jobId, UUID leaseToken, String routingKey, MediaJobPayload payload) {}
 }

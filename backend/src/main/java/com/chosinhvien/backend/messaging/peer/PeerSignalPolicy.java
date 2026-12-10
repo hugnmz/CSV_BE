@@ -1,23 +1,14 @@
 package com.chosinhvien.backend.messaging.peer;
 
 import com.chosinhvien.backend.messaging.exception.PeerCommandException;
-
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
-
+import com.chosinhvien.backend.messaging.peer.dto.Ice;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 
-import static com.chosinhvien.backend.messaging.peer.PeerProtocol.Ice;
-
-/**
- * Chỉ hỗ trợ WebRTC DataChannel ở phase này.
- *
- * Relay policy được kiểm tra trên cả SDP lẫn trickle ICE.
- * Không log SDP/candidate vì chúng có thể chứa địa chỉ mạng.
- */
 @Component
 @ConditionalOnProperty(
         name = "app.chat.peer.enabled",

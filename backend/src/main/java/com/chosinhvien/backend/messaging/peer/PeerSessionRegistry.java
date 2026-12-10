@@ -2,8 +2,23 @@ package com.chosinhvien.backend.messaging.peer;
 
 import com.chosinhvien.backend.messaging.config.ChatAuthenticationToken;
 import com.chosinhvien.backend.messaging.config.PeerProperties;
+import com.chosinhvien.backend.messaging.enums.PeerRateLimitType;
 import com.chosinhvien.backend.messaging.exception.PeerCommandException;
-
+import com.chosinhvien.backend.messaging.peer.dto.OwnerView;
+import com.chosinhvien.backend.messaging.peer.model.OwnerGoneEvent;
+import com.chosinhvien.backend.messaging.peer.model.PeerGroupKey;
+import com.chosinhvien.backend.messaging.peer.model.PeerRateCounter;
+import com.chosinhvien.backend.messaging.peer.model.PeerSession;
+import com.chosinhvien.backend.messaging.peer.model.PeerSessionEntry;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationEventPublisher;
@@ -12,165 +27,86 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.LongSupplier;
-
-import static com.chosinhvien.backend.messaging.peer.PeerProtocol.OwnerView;
 @Component
-@ConditionalOnProperty(
-        name = "app.chat.peer.enabled",
-        havingValue = "true"
-)
+@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class PeerSessionRegistry {
-
-    public record Session(
-            UUID id,
-            UUID accountId,
-            UUID groupId,
-            String stompId,
-            long generation
-    ) {
-    }
-
-    public record OwnerGone(Session session) {
-    }
-
-    public enum Rate {
-        SIGNAL(90, Duration.ofSeconds(1)),
-        LINK(12, Duration.ofMinutes(1)),
-        CREDENTIAL(12, Duration.ofMinutes(1));
-
-        private final int limit;
-        private final long windowNanos;
-
-        Rate(int limit, Duration window) {
-            this.limit = limit;
-            this.windowNanos = window.toNanos();
-        }
-    }
-
-    private record GroupKey(UUID accountId, UUID groupId) {
-    }
-
-    private static final class Counter {
-        private long startedAt;
-        private int count;
-
-        private Counter(long startedAt) {
-            this.startedAt = startedAt;
-        }
-    }
-
-    private static final class Entry {
-        private final Session session;
-        private final ChatAuthenticationToken authentication;
-        private final Map<Rate, Counter> counters =
-                new EnumMap<>(Rate.class);
-
-        private long deadline;
-
-        private Entry(
-                Session session,
-                ChatAuthenticationToken authentication,
-                long deadline
-        ) {
-            this.session = session;
-            this.authentication = authentication;
-            this.deadline = deadline;
-        }
-    }
-
 
     private final PeerProperties properties;
     private final ApplicationEventPublisher events;
     private final LongSupplier nanoTime;
 
     private final AtomicLong generations = new AtomicLong();
-    private final Map<UUID, Entry> sessions = new HashMap<>();
-    private final Map<GroupKey, UUID> groups = new HashMap<>();
+    private final Map<UUID, PeerSessionEntry> sessions = new HashMap<>();
+    private final Map<PeerGroupKey, UUID> groups = new HashMap<>();
     private final Map<String, UUID> stompSessions = new HashMap<>();
     private final Map<UUID, Integer> accountCounts = new HashMap<>();
 
-
-
     @Autowired
-    public PeerSessionRegistry(
-            PeerProperties properties,
-            ApplicationEventPublisher events
-    ) {
+    public PeerSessionRegistry(PeerProperties properties, ApplicationEventPublisher events) {
         this(properties, events, System::nanoTime);
     }
 
-    PeerSessionRegistry(
-            PeerProperties properties,
-            ApplicationEventPublisher events,
-            LongSupplier nanoTime
-    ) {
+    PeerSessionRegistry(PeerProperties properties, ApplicationEventPublisher events, LongSupplier nanoTime) {
         this.properties = properties;
         this.events = events;
         this.nanoTime = nanoTime;
     }
 
-
-    public synchronized Session register(ChatAuthenticationToken authentication,
-                                         String stompId,
-                                         UUID groupId){
-        if(authentication == null || !authentication.isAuthenticated() || authentication.isExpired()
-                || stompId == null || stompId.isBlank() || groupId == null){
+    public synchronized PeerSession register(
+            ChatAuthenticationToken authentication,
+            String stompId,
+            UUID groupId
+    ) {
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication.isExpired()
+                || stompId == null
+                || stompId.isBlank()
+                || groupId == null) {
             throw PeerCommandException.forbidden();
         }
 
         UUID accountId = UUID.fromString(authentication.getName());
-        GroupKey key = new GroupKey(accountId, groupId);
+        PeerGroupKey key = new PeerGroupKey(accountId, groupId);
 
-        // Một kết nối STOMP không được tự đăng ký nhiều owner group.
         UUID boundId = stompSessions.get(stompId);
         if (boundId != null) {
-            Entry bound = sessions.get(boundId);
-            if (bound != null && live(bound) && bound.session.accountId().equals(accountId)
-                    && bound.session.groupId().equals(groupId)) {
-                return bound.session;
+            PeerSessionEntry bound = sessions.get(boundId);
+            if (bound != null
+                    && live(bound)
+                    && bound.getSession().accountId().equals(accountId)
+                    && bound.getSession().groupId().equals(groupId)) {
+                return bound.getSession();
             }
             throw PeerCommandException.conflict("PEER_OWNER_BUSY");
         }
 
         UUID existingId = groups.get(key);
-
-        if(existingId != null){
-            Entry existing = sessions.get(existingId);
-
-            if(existing != null && live(existing) && existing.session.stompId.equals(stompId)) return existing.session;
-
+        if (existingId != null) {
+            PeerSessionEntry existing = sessions.get(existingId);
+            if (existing != null && live(existing) && existing.getSession().stompId().equals(stompId)) {
+                return existing.getSession();
+            }
             throw PeerCommandException.conflict("PEER_OWNER_BUSY");
         }
 
-        // giới hạn tổng số session toàn server và giới hạn mỗi tài khoản
         if (sessions.size() >= properties.getMaxSessions()
-                || accountCounts.getOrDefault(accountId, 0)
-                >= properties.getMaxOwnerGroupsPerAccount()) {
+                || accountCounts.getOrDefault(accountId, 0) >= properties.getMaxOwnerGroupsPerAccount()) {
             throw PeerCommandException.rateLimited();
         }
 
-        // cấp session mới
-        Session session = new Session(UUID.randomUUID(),
+        PeerSession session = new PeerSession(
+                UUID.randomUUID(),
                 accountId,
                 groupId,
                 stompId,
-                generations.incrementAndGet());
+                generations.incrementAndGet()
+        );
 
-        Entry entry = new Entry(
+        PeerSessionEntry entry = new PeerSessionEntry(
                 session,
                 authentication,
-                nanoTime.getAsLong()
-                        + properties.getOwnerLease().toNanos()
+                nanoTime.getAsLong() + properties.getOwnerLease().toNanos()
         );
 
         sessions.put(session.id(), entry);
@@ -181,24 +117,26 @@ public class PeerSessionRegistry {
         return session;
     }
 
-    // xác thực và chặn phiên cũ
-    public synchronized Session require(UUID accountId, UUID sessionId, long generation){
-        Entry entry = sessions.get(sessionId);
+    public synchronized PeerSession require(UUID accountId, UUID sessionId, long generation) {
+        PeerSessionEntry entry = sessions.get(sessionId);
 
-        if(entry == null || !live(entry) || !entry.session.accountId().equals(accountId)
-        || entry.session.generation() != generation){
+        if (entry == null
+                || !live(entry)
+                || !entry.getSession().accountId().equals(accountId)
+                || entry.getSession().generation() != generation) {
             throw PeerCommandException.conflict("PEER_OWNER_STALE");
         }
 
-        return entry.session;
+        return entry.getSession();
     }
 
-    // kiểm tra session khớp stompId ko tránh việc session khác dùng chung stomp
-    public synchronized Session requireStomp(UUID accountId,
-                                                        String stompId,
-                                                        UUID sessionId,
-                                                        long generation){
-        Session session = require(accountId, sessionId, generation);
+    public synchronized PeerSession requireStomp(
+            UUID accountId,
+            String stompId,
+            UUID sessionId,
+            long generation
+    ) {
+        PeerSession session = require(accountId, sessionId, generation);
 
         if (!session.stompId().equals(stompId)) {
             throw PeerCommandException.forbidden();
@@ -207,35 +145,20 @@ public class PeerSessionRegistry {
         return session;
     }
 
-    public synchronized OwnerView heartbeat(Session session) {
-        require(
-                session.accountId(),
-                session.id(),
-                session.generation()
-        );
+    public synchronized OwnerView heartbeat(PeerSession session) {
+        require(session.accountId(), session.id(), session.generation());
 
-        Entry entry = sessions.get(session.id());
-
-        // Lease đã hết hạn thì require() đã từ chối.
-        // Heartbeat muộn không được hồi sinh generation cũ.
-        entry.deadline = nanoTime.getAsLong()
-                + properties.getOwnerLease().toNanos();
+        PeerSessionEntry entry = sessions.get(session.id());
+        entry.setDeadline(nanoTime.getAsLong() + properties.getOwnerLease().toNanos());
 
         return view(session);
     }
 
-    // tính lease còn lại để người dùng biết nhịp cần gửi heartbeat tiếp theo
-    public synchronized OwnerView view(Session session) {
-        require(
-                session.accountId(),
-                session.id(),
-                session.generation()
-        );
+    public synchronized OwnerView view(PeerSession session) {
+        require(session.accountId(), session.id(), session.generation());
 
-        Entry entry = sessions.get(session.id());
-
-        long remainingNanos =
-                Math.max(0L, entry.deadline - nanoTime.getAsLong());
+        PeerSessionEntry entry = sessions.get(session.id());
+        long remainingNanos = Math.max(0L, entry.getDeadline() - nanoTime.getAsLong());
 
         return new OwnerView(
                 session.id(),
@@ -247,114 +170,56 @@ public class PeerSessionRegistry {
         );
     }
 
-    public synchronized Session select(UUID accountId) {
+    public synchronized PeerSession select(UUID accountId) {
         return sessions.values().stream()
                 .filter(this::live)
-                .map(entry -> entry.session)
+                .map(PeerSessionEntry::getSession)
                 .filter(session -> session.accountId().equals(accountId))
-                .max(Comparator.comparingLong(Session::generation))
-                .orElseThrow(() ->
-                        PeerCommandException.conflict(
-                                "PEER_UNAVAILABLE"
-                        )
-                );
+                .max(Comparator.comparingLong(PeerSession::generation))
+                .orElseThrow(() -> PeerCommandException.conflict("PEER_UNAVAILABLE"));
     }
 
-    public synchronized void charge(Session session, Rate rate){
-
-
+    public synchronized void charge(PeerSession session, PeerRateLimitType rate) {
         require(session.accountId(), session.id(), session.generation());
 
-        Entry entry = sessions.get(session.id());
+        PeerSessionEntry entry = sessions.get(session.id());
         long now = nanoTime.getAsLong();
 
-        Counter counter = entry.counters.computeIfAbsent(
-                rate,
-                ignored -> new Counter(now)
-        );
+        PeerRateCounter counter = entry.getCounters().computeIfAbsent(rate, ignored -> new PeerRateCounter(now));
 
-        if(now - counter.startedAt >= rate.windowNanos){
-            counter.startedAt = now;
-            counter.count = 0;
+        if (now - counter.getStartedAt() >= rate.getWindowNanos()) {
+            counter.setStartedAt(now);
+            counter.setCount(0);
         }
 
-        if(++counter.count > rate.limit){
+        int nextCount = counter.getCount() + 1;
+        counter.setCount(nextCount);
+
+        if (nextCount > rate.getLimit()) {
             throw PeerCommandException.rateLimited();
         }
     }
 
-    // chủ động nhả quyền owner
-    public void release(Session session) {
-        Session removed;
+    public void release(PeerSession session) {
+        PeerSession removed;
 
         synchronized (this) {
-            require(
-                    session.accountId(),
-                    session.id(),
-                    session.generation()
-            );
-
+            require(session.accountId(), session.id(), session.generation());
             removed = remove(session.id());
         }
 
         publishGone(removed);
     }
 
-
-    private boolean live(Entry entry) {
-        return entry.authentication.isAuthenticated()
-                && !entry.authentication.isExpired()
-                && entry.deadline - nanoTime.getAsLong() > 0;
-    }
-
-    // Chỉ gọi khi đã giữ monitor.
-    private Session remove(UUID id) {
-        Entry removed = sessions.remove(id);
-
-        if (removed == null) {
-            return null;
-        }
-
-        Session session = removed.session;
-        stompSessions.remove(session.stompId(), session.id());
-
-        groups.remove(
-                new GroupKey(session.accountId(), session.groupId()),
-                session.id()
-        );
-
-        accountCounts.computeIfPresent(
-                session.accountId(),
-                (ignored, count) -> count <= 1 ? null : count - 1
-        );
-
-        return session;
-    }
-
     @EventListener
-    public void disconnected(SessionDisconnectEvent event){
-        List<Session> removed = new ArrayList<>();
-
-        synchronized (this){
-            List<UUID> ids = sessions.values().stream().map(e -> e.session).filter(s -> s.stompId().equals(event.getSessionId())).map(Session::id)
-                    .toList();
-
-            for(UUID id : ids){
-                removed.add(remove(id));
-            }
-        }
-
-        removed.forEach(this::publishGone);
-    }
-
-    @Scheduled(fixedDelay = 1000)
-    public void expire() {
-        List<Session> removed = new ArrayList<>();
+    public void disconnected(SessionDisconnectEvent event) {
+        List<PeerSession> removed = new ArrayList<>();
 
         synchronized (this) {
             List<UUID> ids = sessions.values().stream()
-                    .filter(entry -> !live(entry))
-                    .map(entry -> entry.session.id())
+                    .map(PeerSessionEntry::getSession)
+                    .filter(session -> session.stompId().equals(event.getSessionId()))
+                    .map(PeerSession::id)
                     .toList();
 
             for (UUID id : ids) {
@@ -365,9 +230,51 @@ public class PeerSessionRegistry {
         removed.forEach(this::publishGone);
     }
 
-    private void publishGone(Session session) {
+    @Scheduled(fixedDelay = 1000)
+    public void expire() {
+        List<PeerSession> removed = new ArrayList<>();
+
+        synchronized (this) {
+            List<UUID> ids = sessions.values().stream()
+                    .filter(entry -> !live(entry))
+                    .map(entry -> entry.getSession().id())
+                    .toList();
+
+            for (UUID id : ids) {
+                removed.add(remove(id));
+            }
+        }
+
+        removed.forEach(this::publishGone);
+    }
+
+    private boolean live(PeerSessionEntry entry) {
+        return entry.getAuthentication().isAuthenticated()
+                && !entry.getAuthentication().isExpired()
+                && entry.getDeadline() - nanoTime.getAsLong() > 0;
+    }
+
+    private PeerSession remove(UUID id) {
+        PeerSessionEntry removed = sessions.remove(id);
+        if (removed == null) {
+            return null;
+        }
+
+        PeerSession session = removed.getSession();
+        stompSessions.remove(session.stompId(), session.id());
+        groups.remove(new PeerGroupKey(session.accountId(), session.groupId()), session.id());
+
+        accountCounts.computeIfPresent(
+                session.accountId(),
+                (ignored, count) -> count <= 1 ? null : count - 1
+        );
+
+        return session;
+    }
+
+    private void publishGone(PeerSession session) {
         if (session != null) {
-            events.publishEvent(new OwnerGone(session));
+            events.publishEvent(new OwnerGoneEvent(session));
         }
     }
 }

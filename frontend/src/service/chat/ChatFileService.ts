@@ -6,7 +6,7 @@ import { directUploadClient } from '../media/DirectUploadClient';
 import { useAuthStore } from '../../stores/authStore';
 import { useChatRuntimeStore } from '../../stores/chatRuntimeStore';
 import { useFileTransferStore, type FileTask } from '../../stores/fileTransferStore';
-import { chatSyncService } from './ChatSyncService';
+import { chatOutboxService } from './ChatOutboxService';
 import { peerRuntime } from './PeerRuntime';
 import { chatFileCache } from './ChatFileCache';
 
@@ -119,7 +119,7 @@ export class ChatFileService {
       if (!current()) return;
       if (metadata.conversationId !== conversationId || metadata.ownerId !== this.account
         || metadata.sha256 !== digest || metadata.sizeBytes !== file.size) throw new Error('FILE_IDENTITY_MISMATCH');
-      const result = await chatSyncService.sendAttachment(conversationId, metadata);
+      const result = await chatOutboxService.sendAttachment(conversationId, metadata);
       if (!result.ok) throw new Error(result.code);
       queued = true; update({ stage: 'QUEUED', progress: 1, attachment: metadata });
       if (current()) peerRuntime.offerFile(file, metadata);
