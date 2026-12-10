@@ -4,7 +4,6 @@ import com.chosinhvien.backend.messaging.enums.SessionSendResult;
 import com.chosinhvien.backend.messaging.service.ExactSessionSender;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
@@ -19,7 +18,6 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class ExactSessionSenderImpl implements ExactSessionSender {
 
     public static final String WEBRTC_SIGNAL_QUEUE = "/queue/webrtc-signals";

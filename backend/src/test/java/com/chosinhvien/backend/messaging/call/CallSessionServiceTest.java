@@ -78,8 +78,6 @@ class CallSessionServiceTest {
     @BeforeEach
     void setUp() {
         CallProperties properties = new CallProperties();
-        properties.setEnabled(true);
-        properties.setDirectDefault(true);
         service = new CallSessionService(
                 properties,
                 accessCache,

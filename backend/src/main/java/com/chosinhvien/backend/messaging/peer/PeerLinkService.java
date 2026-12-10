@@ -27,12 +27,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class PeerLinkService {
 
     private final Object monitor = new Object();
@@ -91,7 +89,7 @@ public class PeerLinkService {
                 throw PeerCommandException.rateLimited();
             }
 
-            link = new PeerLink(conversationId, self, remote, properties.isDirectEnabled());
+            link = new PeerLink(conversationId, self, remote, true);
             registerLink(link, self.id(), remote.id());
         }
 
@@ -141,10 +139,6 @@ public class PeerLinkService {
     public LinkView consent(PeerSession self, ConsentCommand command) {
         sessions.charge(self, PeerRateLimitType.LINK);
         verifyMembership(self, command.auth().linkId());
-
-        if (command.allowed() && !properties.isDirectEnabled()) {
-            throw PeerCommandException.invalid("PEER_DIRECT_DISABLED");
-        }
 
         PeerLink link;
         LinkView result;

@@ -22,13 +22,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class TurnCredentialService {
 
     private final PeerProperties properties;

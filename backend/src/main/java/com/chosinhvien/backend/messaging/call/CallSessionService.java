@@ -34,7 +34,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.user.SimpUser;
 import org.springframework.messaging.simp.user.SimpUserRegistry;
@@ -43,7 +42,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
 @Service
-@ConditionalOnProperty(name = {"app.chat.peer.enabled", "app.chat.call.enabled"}, havingValue = "true")
 public class CallSessionService {
 
     private final Object monitor = new Object();
@@ -84,14 +82,14 @@ public class CallSessionService {
 
     public CallCredentials issueCallerCredentials(UUID callerId, CallCredentialsRequest request) {
         accessCache.verifyAndGetPartner(callerId, request.conversationId());
-        boolean directAllowed = properties.isDirectDefault() && !request.relayOnly();
+        boolean directAllowed = !request.relayOnly();
 
         return turnCredentials.issueForCall(callerId, directAllowed);
     }
 
     public CallEvent invite(UUID callerId, String callerName, String callerStompId, InviteCommand command) {
         UUID calleeId = accessCache.verifyAndGetPartner(callerId, command.conversationId());
-        boolean directAllowed = properties.isDirectDefault() && !command.relayOnly();
+        boolean directAllowed = !command.relayOnly();
         String sanitizedOffer = policy.sdp(command.sdpOffer(), command.mediaMode(), directAllowed);
 
         CallSession created;

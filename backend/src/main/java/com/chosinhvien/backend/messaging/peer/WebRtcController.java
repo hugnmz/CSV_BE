@@ -20,7 +20,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import java.security.Principal;
 import java.util.UUID;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.Message;
@@ -37,7 +36,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/webrtc")
-@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class WebRtcController {
 
     private final PeerSessionRegistry sessions;

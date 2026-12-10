@@ -3,12 +3,10 @@ package com.chosinhvien.backend.messaging.config;
 import java.time.Duration;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.InitializingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.chat.peer.enabled", havingValue = "true")
 public class PeerStartupValidator implements InitializingBean {
 
     private final PeerProperties peerProperties;

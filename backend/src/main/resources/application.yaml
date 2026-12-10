@@ -78,8 +78,6 @@ app:
       daily-bytes: ${CHAT_ATTACHMENT_DAILY_BYTES:104857600}
       daily-files: ${CHAT_ATTACHMENT_DAILY_FILES:100}
     peer:
-      enabled: ${CHAT_PEER_ENABLED:false}
-      direct-enabled: ${CHAT_DIRECT_ENABLED:false}
       owner-lease: ${CHAT_OWNER_LEASE:45s}
       heartbeat-interval: ${CHAT_HEARTBEAT_INTERVAL:10s}
       max-owner-groups-per-account: ${CHAT_MAX_OWNER_GROUPS_PER_ACCOUNT:4}
@@ -92,8 +90,6 @@ app:
       turn-control-enabled: ${CHAT_TURN_CONTROL_ENABLED:false}
       turn-control-url: ${CHAT_TURN_CONTROL_URL:}
     call:
-      enabled: ${CHAT_CALL_ENABLED:false}
-      direct-default: ${CHAT_CALL_DIRECT_DEFAULT:true}
       ringing-timeout: ${CHAT_CALL_RINGING_TIMEOUT:30s}
       max-duration: ${CHAT_CALL_MAX_DURATION:60m}
       max-concurrent-calls: ${CHAT_CALL_MAX_CONCURRENT_CALLS:2000}

@@ -11,8 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @Setter
 @ConfigurationProperties(prefix = "app.chat.peer")
 public class PeerProperties {
-    private boolean enabled = false;
-    private boolean directEnabled = false;
+
     private Duration ownerLease = Duration.ofSeconds(45);
     private Duration heartbeatInterval = Duration.ofSeconds(10);
     private int maxOwnerGroupsPerAccount = 4;

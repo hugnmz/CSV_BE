@@ -37,7 +37,7 @@ interface CallState {
 }
 
 export const useCallStore = create<CallState>(set => ({
-  enabled: false,
+  enabled: true,
   phase: 'IDLE',
   callId: null,
   conversationId: null,

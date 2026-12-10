@@ -18,7 +18,6 @@ import jakarta.validation.Valid;
 import java.security.Principal;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.Message;
@@ -36,7 +35,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/calls")
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = {"app.chat.peer.enabled", "app.chat.call.enabled"}, havingValue = "true")
 public class CallSignalingController {
 
     private final CallSessionService callSessions;

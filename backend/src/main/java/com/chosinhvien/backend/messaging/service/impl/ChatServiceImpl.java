@@ -2,9 +2,7 @@ package com.chosinhvien.backend.messaging.service.impl;
 
 import com.chosinhvien.backend.common.http.CursorPageResponse;
 import com.chosinhvien.backend.common.security.UserPrincipal;
-import com.chosinhvien.backend.messaging.config.CallProperties;
 import com.chosinhvien.backend.messaging.config.ChatAttachmentProperties;
-import com.chosinhvien.backend.messaging.config.PeerProperties;
 import com.chosinhvien.backend.messaging.dto.request.CreateConversationRequest;
 import com.chosinhvien.backend.messaging.dto.response.ChatCapabilitiesResponse;
 import com.chosinhvien.backend.messaging.dto.response.ChatMessageResponse;
@@ -23,8 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class ChatServiceImpl implements ChatService {
     private final MessageQueryService queryService;
     private final ConversationService conversationService;
-    private final PeerProperties peerProperties;
-    private final CallProperties callProperties;
     private final ChatAttachmentProperties attachmentProperties;
 
     @Override
@@ -71,9 +67,9 @@ public class ChatServiceImpl implements ChatService {
         return new ChatCapabilitiesResponse(
                 1,
                 true,
-                peerProperties.isEnabled(),
+                true,
                 attachmentProperties.isEnabled(),
-                peerProperties.isEnabled() && callProperties.isEnabled()
+                true
         );
     }
 }

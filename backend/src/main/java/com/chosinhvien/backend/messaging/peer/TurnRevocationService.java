@@ -22,11 +22,10 @@ public class TurnRevocationService implements ApplicationRunner {
     private volatile boolean ready;
 
     public TurnRevocationService(TurnRevocationStore store, PeerProperties properties) {
-        if (!properties.isEnabled()
-                || properties.getTurnSharedSecret() == null
+        if (properties.getTurnSharedSecret() == null
                 || properties.getTurnSharedSecret().length() < 32) {
             throw new IllegalArgumentException(
-                    "TURN control requires peer chat and a shared secret of at least 32 characters"
+                    "TURN control requires a shared secret of at least 32 characters"
             );
         }
 

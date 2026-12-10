@@ -6,14 +6,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(
-        name = "app.chat.peer.enabled",
-        havingValue = "true"
-)
 public class PeerSignalPolicy {
 
     private static final Set<String> CANDIDATE_TYPES =
