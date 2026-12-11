@@ -1,10 +1,14 @@
 package com.chosinhvien.backend.listing.service.impl;
 
+import com.chosinhvien.backend.listing.repository.MarketPostRepository;
 import com.chosinhvien.backend.listing.service.RedisViewCountService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
 import java.time.Duration;
 import java.util.UUID;
 
@@ -14,6 +18,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RedisViewCountServiceImpl implements RedisViewCountService {
     private final StringRedisTemplate redisTemplate;
+    private final MarketPostRepository marketPostRepository;
+
     private static final String VIEW_LOCK_PREFIX = "view_lock:post:";
     private static final String PENDING_VIEWS_PREFIX = "post:views:pending:";
     private static final String DIRTY_POST_IDS_KEY = "post:views:dirty_ids";
@@ -47,5 +53,10 @@ public class RedisViewCountServiceImpl implements RedisViewCountService {
         String pendingKey = PENDING_VIEWS_PREFIX + postId;
         String val = redisTemplate.opsForValue().get(pendingKey);
         return val != null ? Long.parseLong(val) : 0L;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void incrementView(UUID postId, long delta) {
+        marketPostRepository.incrementViewCount(postId, delta);
     }
 }

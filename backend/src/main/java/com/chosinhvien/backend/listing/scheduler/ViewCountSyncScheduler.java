@@ -1,6 +1,7 @@
 package com.chosinhvien.backend.listing.scheduler;
 
 import com.chosinhvien.backend.listing.repository.MarketPostRepository;
+import com.chosinhvien.backend.listing.service.RedisViewCountService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -19,6 +20,7 @@ public class ViewCountSyncScheduler {
     private final MarketPostRepository marketPostRepository;
     private static final String PENDING_VIEWS_PATTERN = "post:views:dirty_ids";
     private static final int BATCH_SIZE = 500;
+    private final RedisViewCountService redisViewCountService;
 
     // Chạy vào giây thứ 0 của mỗi phút (cron = "0 * * * * *")
     @Scheduled(cron = "0 * * * * *")
@@ -36,11 +38,16 @@ public class ViewCountSyncScheduler {
             String value = redisTemplate.opsForValue().getAndDelete(pendingKey);
             if(value == null) continue;
 
-            long delta = Long.parseLong( value);
-            if(delta <= 0) continue;
+            long delta;
+            try {
+                delta = Long.parseLong(value);
+            } catch (NumberFormatException ex) {
+                log.error("Giá trị pending view không hợp lệ cho post {}: {}", p, value, ex);
+                continue;
+            }            if(delta <= 0) continue;
 
             try{
-                marketPostRepository.incrementViewCount(UUID.fromString(p), delta);
+                redisViewCountService.incrementView(UUID.fromString(p), delta);
             }catch (Exception e) {
                 // Nếu DB lỗi: trả lại view + ghi lại vào sổ để phút sau sync lại
                 redisTemplate.opsForValue().increment(pendingKey, delta);

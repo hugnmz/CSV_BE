@@ -92,9 +92,9 @@ export class ChatOutboxService {
       await configure();
       if (!current()) return;
 
-      let cycles = 0;
+      // Tạm tắt polling GET /inbox + /sync định kỳ 30s để test thuần độ ổn định WebRTC P2P;
+      // timer 3s chỉ dùng flush outbox lên server, còn /inbox + /sync chỉ chạy lúc mở phiên / reconnect.
       this.timer = setInterval(() => {
-        if (++cycles % 10 === 0) this.syncRevision++;
         void this.tick();
       }, 3000);
     })().catch(() => {
