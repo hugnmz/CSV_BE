@@ -198,34 +198,52 @@ public class ListingServiceImpl implements ListingService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<MarketPostSummaryResponse> getSellerListings(UUID sellerId, int page, int size) {
+    public PageResponse<MarketPostSummaryResponse> getSellerListings(
+            UUID sellerId,
+            MarketPostStatus status,
+            int page,
+            int size,
+            UserPrincipal currentUser
+    ) {
         if (!userRepository.existsById(sellerId)) {
             throw new NotFoundException("User", "sellerId", sellerId);
         }
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+
+        MarketPostStatus effectiveStatus = status != null ? status : MarketPostStatus.ACTIVE;
+        if (effectiveStatus == MarketPostStatus.DELETED || effectiveStatus == MarketPostStatus.DRAFT) {
+            throw new BadRequestException("Trạng thái lọc tin đăng không hợp lệ");
+        }
+        if (effectiveStatus == MarketPostStatus.HIDDEN) {
+            boolean isOwner = currentUser != null && currentUser.getId().equals(sellerId);
+            boolean isAdmin = currentUser != null && currentUser.getAuthorities().stream()
+                    .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+            if (!isOwner && !isAdmin) {
+                throw new com.chosinhvien.backend.common.exception.ForbiddenException(
+                        "Bạn không có quyền xem danh sách tin đã ẩn của người dùng này"
+                );
+            }
+        }
+
+        int safeSize = Math.min(Math.max(1, size), 50);
+        Pageable pageable = PageRequest.of(Math.max(0, page), safeSize, Sort.by("createdAt").descending());
         Page<MarketPost> postPage = marketPostRepository.findBySeller_IdAndStatus(
-                sellerId, MarketPostStatus.ACTIVE, pageable);
+                sellerId, effectiveStatus, pageable);
 
         List<MarketPostSummaryResponse> items = postPage.getContent().stream()
                 .map(listingMapper::toSummaryResponse)
                 .collect(Collectors.toList());
 
-        // Batch load commentCount — 1 query duy nhất, không N+1
-        if (!items.isEmpty()) {
-            List<UUID> postIds = postPage.getContent().stream()
-                    .map(p -> p.getId())
-                    .collect(Collectors.toList());
-            Map<UUID, Long> commentCounts = commentRepository
-                    .countByMarketPostIdsAndIsDeletedFalse(postIds)
-                    .stream()
-                    .collect(Collectors.toMap(
-                            row -> (UUID) row[0],
-                            row -> (Long) row[1]
-                    ));
-            items.forEach(dto -> dto.setCommentCount(commentCounts.getOrDefault(dto.getId(), 0L)));
-        }
+        attachCommentCounts(items);
 
-        return PageResponse.of(postPage.map(p -> items.get(postPage.getContent().indexOf(p))));
+        return PageResponse.<MarketPostSummaryResponse>builder()
+                .items(items)
+                .page(postPage.getNumber())
+                .size(postPage.getSize())
+                .totalItems(postPage.getTotalElements())
+                .totalPages(postPage.getTotalPages())
+                .hasNext(postPage.hasNext())
+                .hasPrevious(postPage.hasPrevious())
+                .build();
     }
 
 
@@ -236,12 +254,20 @@ public class ListingServiceImpl implements ListingService {
         MarketPost post = marketPostRepository.findDetailById(id)
                 .orElseThrow(() -> new NotFoundException("MarketPost", "id", id));
 
-        if (post.getStatus() == MarketPostStatus.HIDDEN || post.getStatus() == MarketPostStatus.DELETED) {
+        if (post.getStatus() == MarketPostStatus.DELETED) {
             throw new NotFoundException("Tin đăng không còn khả dụng hoặc đã bị gỡ");
         }
 
-        // BUG FIX: !isBot() mới tăng lượt xem — người thật mới được tính
-        if (!BotFilterUtil.isBot(userAgent)) {
+        boolean isOwner = currUser != null && post.getSeller().getId().equals(currUser.getId());
+        boolean isAdmin = currUser != null && currUser.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+
+        if (post.getStatus() == MarketPostStatus.HIDDEN && !isOwner && !isAdmin) {
+            throw new NotFoundException("Tin đăng không còn khả dụng hoặc đã bị gỡ");
+        }
+
+        // Chỉ tăng lượt xem cho người thật khi bài đang hiển thị công khai (không tính khi chủ xem bài đang ẩn)
+        if (post.getStatus() != MarketPostStatus.HIDDEN && !BotFilterUtil.isBot(userAgent)) {
             UUID userId = currUser != null ? currUser.getId() : null;
             redisViewCountService.incrementViewCountIfAllowed(id, userId, clientIp, userAgent);
         }
@@ -503,8 +529,9 @@ public class ListingServiceImpl implements ListingService {
             );
         }
 
-        // ── 6. Map Document → DTO và trả về ──────────────────────────────────
+        // ── 6. Map Document → DTO & batch-load commentCount chuẩn từ PostgreSQL ─
         List<MarketPostSummaryResponse> items = listingMapper.toSummaryFromDocumentList(pageDocuments);
+        attachCommentCounts(items);
 
         return CursorPageResponse.<MarketPostSummaryResponse>builder()
                 .content(items)
@@ -514,63 +541,24 @@ public class ListingServiceImpl implements ListingService {
                 .build();
     }
 
-    @Override
-    @Transactional
-    public CommentResponse createComment(UUID id, CreateCommentRequest request, UserPrincipal currentUser) {
-
-        MarketPost post = marketPostRepository.findById(id).orElseThrow(
-                () -> new NotFoundException("MarketPost", "id", id)
-        );
-
-        User user = userRepository.findById(currentUser.getId())
-                .orElseThrow(() -> new NotFoundException("User", "id", currentUser.getId()));
-
-
-        Comment parent = null;
-        if(request.getParentId() != null) {
-            parent = commentRepository.findById(request.getParentId()).orElseThrow(
-                    () -> new NotFoundException("Comment", "id", request.getParentId()));
-
-            if(!parent.getMarketPost().getId().equals(id)){
-                throw new BadRequestException("Bình luận cha không thuộc tin đăng này");
-            }
+    private void attachCommentCounts(List<MarketPostSummaryResponse> items) {
+        if (items == null || items.isEmpty()) {
+            return;
         }
-
-        Comment comment = Comment.builder()
-                .marketPost(post)
-                .author(user)
-                .content(HtmlSanitizerUtil.sanitize(request.getContent()))
-                .parent(parent)
-                .isDeleted(false)
-                .build();
-        Comment savedComment = commentRepository.save(comment);
-        return listingMapper.toCommentResponse(savedComment);
-    }
-
-    @Override
-    public PageResponse<CommentResponse> getComments(UUID listingId, int page, int size) {
-
-        if (!marketPostRepository.existsById(listingId)) {
-            throw new NotFoundException("MarketPost", "id", listingId);
+        List<UUID> postIds = items.stream()
+                .map(MarketPostSummaryResponse::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (postIds.isEmpty()) {
+            return;
         }
-
-
-        Pageable pageable = PageRequest.of(page, size);
-
-        Page<Comment> comments = commentRepository.findByMarketPost_IdAndIsDeletedFalseOrderByCreatedAtDesc(listingId, pageable);
-
-        List<CommentResponse> items =
-                comments.getContent().stream().map(
-                        listingMapper::toCommentResponse
-                ).toList();
-        return PageResponse.<CommentResponse>builder()
-                .items(items)
-                .page(comments.getNumber())
-                .size(comments.getSize())
-                .totalItems(comments.getTotalElements())
-                .totalPages(comments.getTotalPages())
-                .hasNext(comments.isLast())
-                .build();
-
+        Map<UUID, Long> commentCounts = commentRepository
+                .countByMarketPostIdsAndIsDeletedFalse(postIds)
+                .stream()
+                .collect(Collectors.toMap(
+                        row -> (UUID) row[0],
+                        row -> (Long) row[1]
+                ));
+        items.forEach(dto -> dto.setCommentCount(commentCounts.getOrDefault(dto.getId(), 0L)));
     }
 }

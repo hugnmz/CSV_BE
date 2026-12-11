@@ -30,6 +30,8 @@ public interface MediaUploadRepository extends JpaRepository<MediaUpload, UUID> 
 
     List<MediaUpload> findBySessionIdOrderById(UUID sessionId);
 
+    List<MediaUpload> findByAvatarUserId(UUID avatarUserId);
+
     // Tính tổng dung lượng (byte) người dùng đã giữ chỗ trong khoảng thời gian gần nhất (quota 24h)
     @Query("select coalesce(sum(u.sourceSize), 0) from MediaUpload u "
             + "where u.ownerId = :owner and u.createdAt >= :since")

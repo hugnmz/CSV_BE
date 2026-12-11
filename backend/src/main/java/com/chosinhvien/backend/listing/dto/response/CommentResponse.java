@@ -17,6 +17,10 @@ public class CommentResponse {
     private AuthorSummaryResponse author;
     private String content;
     private UUID parentId;
+    private short depth;
+    private UUID replyToCommentId;
+    private AuthorSummaryResponse replyToAuthor;
+    private long replyCount;
     private Boolean isDeleted;
     private Instant createdAt;
     private Instant updatedAt;

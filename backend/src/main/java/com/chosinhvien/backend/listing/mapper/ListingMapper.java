@@ -145,5 +145,12 @@ public abstract class ListingMapper {
         return id != null ? UUID.fromString(id) : null;
     }
 
+    @Mapping(target = "marketPostId", source = "marketPost.id")
+    @Mapping(target = "parentId", source = "parent.id")
+    @Mapping(target = "depth", expression = "java(savedComment.getDepth() != null ? savedComment.getDepth() : (short) 0)")
+    @Mapping(target = "replyToCommentId", source = "replyToComment.id")
+    @Mapping(target = "replyToAuthor", source = "replyToAuthor")
+    @Mapping(target = "content", expression = "java(Boolean.TRUE.equals(savedComment.getIsDeleted()) ? null : savedComment.getContent())")
+    @Mapping(target = "replyCount", ignore = true)
     public abstract CommentResponse toCommentResponse(Comment savedComment);
 }

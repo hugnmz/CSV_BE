@@ -5,6 +5,7 @@ import com.chosinhvien.backend.common.http.ApiResponse;
 import com.chosinhvien.backend.common.http.ResponseBuilder;
 import com.chosinhvien.backend.common.security.UserPrincipal;
 import com.chosinhvien.backend.common.http.CursorPageResponse;
+import com.chosinhvien.backend.listing.dto.response.SchoolResponse;
 import com.chosinhvien.backend.listing.service.SchoolService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/schools")
@@ -25,6 +28,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class SchoolController {
 
     private final SchoolService schoolService;
+
+    @GetMapping
+    @Operation(summary = "Lấy danh sách trường đại học", description = "Dùng cho bộ lọc tìm kiếm sinh viên và cập nhật trường trong hồ sơ.")
+    public ResponseEntity<ApiResponse<List<SchoolResponse>>> getAllSchools() {
+        return ResponseBuilder.ok(schoolService.getAllSchools());
+    }
 
     @GetMapping("/my/peers")
     @Operation(summary = "Lấy danh sách bạn bè cùng trường (Cursor Infinite Scroll)",

@@ -21,14 +21,30 @@ export interface MyProfile {
   avatarUrl: string | null;
   reputationScore: number;
   verifiedStudent: boolean;
+  schoolId: string | null;
   schoolName: string | null;
   joinedAt: string;
   /** NONE | PENDING | APPROVED | REJECTED */
   verificationStatus: string;
+  totalListings: number;
+  soldListings: number;
+  hiddenListings: number;
+}
+
+/** Kết quả tìm kiếm người dùng — GET /api/v1/users/search (không chứa email) */
+export interface UserSearchItem {
+  id: string;
+  fullName: string;
+  avatarUrl: string | null;
+  schoolId: string | null;
+  schoolName: string | null;
+  verifiedStudent: boolean;
+  reputationScore: number;
 }
 
 /** PATCH /api/v1/users/me */
 export interface UpdateProfilePayload {
   fullName: string;
-  avatarUrl?: string | null;
+  schoolId?: string | null;
+  avatarMediaAssetId?: string | null;
 }

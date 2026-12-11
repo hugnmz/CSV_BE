@@ -12,6 +12,17 @@ export interface ApiResponse<T> {
   duration: string | null;
 }
 
+// ─── Phân trang chuẩn khớp với PageResponse.java trên Backend ────────────────
+export interface PageResponse<T> {
+  items: T[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrevious: boolean;
+}
+
 // ─── User từ /auth/me (dùng trong AuthStore, token payload) ──────────────────
 export interface UserInfo {
   id: string;

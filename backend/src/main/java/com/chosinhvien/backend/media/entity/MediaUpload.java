@@ -77,6 +77,7 @@ public class MediaUpload extends BaseEntity {
     // Binding là quyền sử dụng, độc lập với trạng thái bytes đã kiểm dịch READY.
     private UUID listingId;
     private UUID messageId;
+    private UUID avatarUserId;
 
     @Column(length = 100)
     private String errorCode;

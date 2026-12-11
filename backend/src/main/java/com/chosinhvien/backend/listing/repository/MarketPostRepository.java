@@ -73,6 +73,13 @@ public interface MarketPostRepository extends JpaRepository<MarketPost, UUID> {
     """)
     long countSoldListingsBySellerId(@Param("userId") UUID userId);
 
+    @Query("""
+        SELECT COUNT(m.id) FROM MarketPost m
+        WHERE m.seller.id = :userId
+          AND m.status = com.chosinhvien.backend.listing.common.MarketPostStatus.HIDDEN
+    """)
+    long countHiddenListingsBySellerId(@Param("userId") UUID userId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
         select mk from MarketPost mk where mk.id = :id

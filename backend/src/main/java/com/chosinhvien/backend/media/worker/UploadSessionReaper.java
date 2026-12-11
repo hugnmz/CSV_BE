@@ -85,6 +85,7 @@ public class UploadSessionReaper {
     private boolean isBound(MediaUpload upload) {
         return upload.getListingId() != null
                 || upload.getMessageId() != null
+                || upload.getAvatarUserId() != null
                 || (upload.getChatAttachmentId() != null
                         && messageRepository.existsByAttachmentId(upload.getChatAttachmentId()));
     }

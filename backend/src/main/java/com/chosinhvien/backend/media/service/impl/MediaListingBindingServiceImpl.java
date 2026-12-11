@@ -76,6 +76,7 @@ public class MediaListingBindingServiceImpl implements MediaListingBindingServic
             if (me.getPurpose() != UploadPurpose.LISTING
                     || !owner.equals(me.getOwnerId())
                     || me.getStatus() != UploadStatus.READY
+                    || me.getAvatarUserId() != null
                     || (me.getListingId() != null && !alreadyHere)
                     || (!alreadyHere
                     && (up.isClosed()

@@ -1,134 +1,263 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { Award, Sparkles, ChevronDown } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { ChevronDown, Loader2, MessageCircle, Search, X } from 'lucide-react';
 import { schoolApi } from '../../api/schoolApi';
 import type { PeerUser } from '../../api/schoolApi';
+import { accountApi } from '../../api/accountApi';
+import { chatApi } from '../../api/chatApi';
 import { useAuthStore } from '../../stores/authStore';
-
-// Danh sách dự phòng khi DB chưa có người dùng khác cùng trường
-const FALLBACK_FELLOWS = [
-  { id: 'fb-1', fullName: 'Tuấn Anh', schoolTag: 'KHTN - K22' },
-  { id: 'fb-2', fullName: 'Lan Trinh', schoolTag: 'USSH - K21' },
-];
+import { useChatStore } from '../../stores/chatStore';
+import { Avatar, VerifiedBadge } from '../ui';
 
 export default function CommunitySidebar() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const { openChat } = useChatStore();
 
-  const {
-    data,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isLoading,
-  } = useInfiniteQuery({
-    queryKey: ['myPeers'],
-    queryFn: ({ pageParam }) => schoolApi.getMyPeers(pageParam, 3),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) => (lastPage.hasNext ? lastPage.nextCursor ?? undefined : undefined),
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [selectedSchoolId, setSelectedSchoolId] = useState('');
+  const [chattingUserId, setChattingUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(searchInput.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const isSearching = debouncedQuery.length > 0 || selectedSchoolId.length > 0;
+
+  // Danh sách trường cho bộ lọc gọn
+  const { data: schools = [] } = useQuery({
+    queryKey: ['schools'],
+    queryFn: schoolApi.getAllSchools,
+    staleTime: 10 * 60 * 1000,
     enabled: isAuthenticated,
   });
 
-  // Gom danh sách bạn bè từ các trang Cursor
-  const peers: PeerUser[] = data?.pages.flatMap((page) => page.content) ?? [];
-  const hasRealData = peers.length > 0;
-  const totalCount = hasRealData ? peers.length : FALLBACK_FELLOWS.length;
+  // Tìm kiếm sinh viên (PostgreSQL unaccent + pg_trgm)
+  const searchQuery = useQuery({
+    queryKey: ['user-search', debouncedQuery, selectedSchoolId],
+    queryFn: ({ signal }) =>
+      accountApi.searchUsers(
+        { q: debouncedQuery || undefined, schoolId: selectedSchoolId || undefined, page: 0, size: 8 },
+        signal,
+      ),
+    enabled: isAuthenticated && isSearching,
+    staleTime: 30_000,
+  });
+
+  // Danh sách đồng môn mặc định khi chưa tìm kiếm
+  const {
+    data: peersData,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isLoading: loadingPeers,
+  } = useInfiniteQuery({
+    queryKey: ['myPeers'],
+    queryFn: ({ pageParam }) => schoolApi.getMyPeers(pageParam, 5),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => (lastPage.hasNext ? lastPage.nextCursor ?? undefined : undefined),
+    enabled: isAuthenticated && !isSearching,
+  });
+
+  const peers: PeerUser[] = peersData?.pages.flatMap((page) => page.content) ?? [];
+  const searchResults = searchQuery.data?.items ?? [];
+
+  const handleQuickChat = async (e: React.MouseEvent, targetUserId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (chattingUserId) return;
+    try {
+      setChattingUserId(targetUserId);
+      const conversation = await chatApi.getOrCreateConversation({ partnerId: targetUserId });
+      openChat(conversation);
+    } catch {
+      // Bỏ qua lỗi mạng tạm thời
+    } finally {
+      setChattingUserId(null);
+    }
+  };
 
   return (
     <aside className="w-64 flex-shrink-0 font-sans h-full overflow-y-auto pb-6 select-none pr-1">
-      <div className="relative bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-xs">
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-3.5">
+        {/* Tiêu đề */}
+        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+          <h3 className="font-bold text-slate-900 text-xs uppercase tracking-wider">
+            Kết nối cộng đồng
+          </h3>
+          <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+        </div>
 
-        {/* TIÊU ĐỀ */}
-        <h3 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-4 pb-2 border-b border-slate-100 flex items-center justify-between">
-          <span>KẾT NỐI CỘNG ĐỒNG</span>
-          <span className="w-2 h-2 rounded-full bg-emerald-500" />
-        </h3>
+        {/* Tìm kiếm sinh viên + Lọc trường */}
+        <div className="space-y-2">
+          <div className="relative flex items-center bg-slate-50 border border-slate-200 focus-within:bg-white focus-within:border-orange-400 focus-within:ring-2 focus-within:ring-orange-500/10 rounded-xl px-2.5 py-1.5 transition-all">
+            <Search className="w-3.5 h-3.5 text-slate-400 mr-1.5 flex-shrink-0" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Tìm sinh viên..."
+              aria-label="Tìm kiếm sinh viên"
+              className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                aria-label="Xóa từ khóa"
+                className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
-        {/* ĐỒNG MÔN */}
-        <div className="mb-5">
-          <p className="text-[11px] font-bold text-slate-400 uppercase mb-2.5 tracking-wider">
-            ĐỒNG MÔN ({totalCount})
-          </p>
-
-          {isLoading ? (
-            <p className="text-xs text-slate-400 italic">Đang tải đồng môn...</p>
-          ) : hasRealData ? (
-            <div className="space-y-2">
-              {peers.map((student) => (
-                <div key={student.id} className="flex items-center gap-2.5 p-1 rounded-xl hover:bg-slate-50 transition-colors">
-                  <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center font-semibold text-xs text-slate-700 flex-shrink-0 shadow-2xs">
-                    {student.avatarUrl ? (
-                      <img src={student.avatarUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      student.fullName.charAt(0)
-                    )}
-                  </div>
-                  <div className="leading-tight truncate flex-1">
-                    <p className="text-xs font-semibold text-slate-800 truncate">{student.fullName}</p>
-                    <p className="text-[10px] text-slate-400 truncate">
-                      {student.schoolName || student.schoolCode || 'Cùng trường'}
-                    </p>
-                  </div>
-                </div>
+          {schools.length > 0 && (
+            <select
+              value={selectedSchoolId}
+              onChange={(e) => setSelectedSchoolId(e.target.value)}
+              aria-label="Lọc theo trường"
+              className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-orange-400 rounded-xl px-2.5 py-1.5 text-[11px] text-slate-600 outline-none cursor-pointer"
+            >
+              <option value="">Tất cả trường</option>
+              {schools.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
               ))}
-
-              {/* NÚT TẢI TIẾP THEO CURSOR */}
-              {hasNextPage && (
-                <button
-                  onClick={() => fetchNextPage()}
-                  disabled={isFetchingNextPage}
-                  className="w-full mt-2 pt-2 border-t border-slate-100 text-[11px] font-medium text-orange-600 hover:text-orange-700 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
-                >
-                  <span>{isFetchingNextPage ? 'ĐANG TẢI...' : 'XEM THÊM ĐỒNG MÔN'}</span>
-                  <ChevronDown className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          ) : (
-            // Dữ liệu mẫu hiển thị khi chưa có thêm bạn học cùng trường trong DB
-            <div className="space-y-2">
-              {FALLBACK_FELLOWS.map((student) => (
-                <div key={student.id} className="flex items-center gap-2.5 p-1 rounded-xl hover:bg-slate-50 transition-colors">
-                  <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center font-semibold text-xs text-slate-700 flex-shrink-0 shadow-2xs">
-                    {student.fullName.charAt(0)}
-                  </div>
-                  <div className="leading-tight truncate">
-                    <p className="text-xs font-semibold text-slate-800 truncate">{student.fullName}</p>
-                    <p className="text-[10px] text-slate-400">{student.schoolTag}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
+            </select>
           )}
         </div>
 
-        {/* SỔ CÁI GIAO DỊCH */}
-        <div className="mb-4 border-t border-slate-100 pt-3">
-          <p className="text-[11px] font-bold text-slate-400 uppercase mb-2.5 tracking-wider">
-            SỔ CÁI GIAO DỊCH
-          </p>
-          <div className="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-xl p-2.5">
-            <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-orange-100 text-orange-700 font-bold text-[10px] flex items-center justify-center">
-                HB
-              </div>
-              <div className="leading-tight">
-                <p className="text-xs font-semibold text-slate-800">Hai Băng</p>
-                <p className="text-[10px] text-slate-400">Thành công: 3</p>
-              </div>
+        {/* Kết quả tìm kiếm HOẶC Đồng môn */}
+        {isSearching ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                Kết quả ({searchQuery.data?.totalItems ?? 0})
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setSelectedSchoolId('');
+                }}
+                className="text-[11px] text-orange-600 hover:underline cursor-pointer"
+              >
+                Đặt lại
+              </button>
             </div>
-            <div className="flex items-center gap-1 text-slate-700">
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              <Award className="w-4 h-4 text-orange-500" />
-            </div>
-          </div>
-        </div>
 
-        {/* NÚT XEM TOÀN BỘ SỔ */}
-        <button
-          onClick={() => alert('Chức năng Sổ cái giao dịch đang được kết nối!')}
-          className="w-full py-2 px-3 border border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium rounded-xl text-slate-700 shadow-2xs transition-colors cursor-pointer active:scale-[0.99]"
-        >
-          XEM TOÀN BỘ SỔ
-        </button>
+            {searchQuery.isLoading ? (
+              <div className="flex items-center gap-1.5 text-xs text-slate-400 py-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Đang tìm...</span>
+              </div>
+            ) : searchResults.length === 0 ? (
+              <p className="text-xs text-slate-400 py-2">Không tìm thấy sinh viên phù hợp.</p>
+            ) : (
+              <div className="space-y-1">
+                {searchResults.map((student) => (
+                  <Link
+                    key={student.id}
+                    to={`/users/${student.id}`}
+                    className="flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-50 transition-colors group"
+                  >
+                    <Avatar src={student.avatarUrl} name={student.fullName} size="sm" />
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <div className="flex items-center gap-1">
+                        <p className="text-xs font-semibold text-slate-800 truncate group-hover:text-orange-600 transition-colors">
+                          {student.fullName}
+                        </p>
+                        {student.verifiedStudent && <VerifiedBadge />}
+                      </div>
+                      <p className="text-[10px] text-slate-400 truncate">
+                        {student.schoolName || 'Sinh viên'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => void handleQuickChat(e, student.id)}
+                      disabled={chattingUserId === student.id}
+                      aria-label={`Nhắn tin cho ${student.fullName}`}
+                      title="Nhắn tin"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-orange-600 hover:bg-orange-50 transition-colors cursor-pointer flex-shrink-0"
+                    >
+                      {chattingUserId === student.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              Đồng môn ({peers.length})
+            </p>
+
+            {loadingPeers ? (
+              <div className="flex items-center gap-1.5 text-xs text-slate-400 py-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Đang tải...</span>
+              </div>
+            ) : peers.length === 0 ? (
+              <p className="text-xs text-slate-400 py-1">Chưa có đồng môn cùng trường.</p>
+            ) : (
+              <div className="space-y-1">
+                {peers.map((student) => (
+                  <Link
+                    key={student.id}
+                    to={`/users/${student.id}`}
+                    className="flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-50 transition-colors group"
+                  >
+                    <Avatar src={student.avatarUrl} name={student.fullName} size="sm" />
+                    <div className="leading-tight truncate flex-1">
+                      <p className="text-xs font-semibold text-slate-800 truncate group-hover:text-orange-600 transition-colors">
+                        {student.fullName}
+                      </p>
+                      <p className="text-[10px] text-slate-400 truncate">
+                        {student.schoolName || student.schoolCode || 'Cùng trường'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => void handleQuickChat(e, student.id)}
+                      disabled={chattingUserId === student.id}
+                      aria-label={`Nhắn tin cho ${student.fullName}`}
+                      title="Nhắn tin"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-orange-600 hover:bg-orange-50 transition-colors cursor-pointer flex-shrink-0"
+                    >
+                      {chattingUserId === student.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </Link>
+                ))}
+
+                {hasNextPage && (
+                  <button
+                    type="button"
+                    onClick={() => void fetchNextPage()}
+                    disabled={isFetchingNextPage}
+                    className="w-full mt-2 pt-2 border-t border-slate-100 text-[11px] font-semibold text-orange-600 hover:text-orange-700 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <span>{isFetchingNextPage ? 'Đang tải...' : 'Xem thêm'}</span>
+                    <ChevronDown className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );

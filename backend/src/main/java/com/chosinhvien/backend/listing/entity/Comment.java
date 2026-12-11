@@ -14,6 +14,8 @@ import lombok.*;
 @Builder
 public class Comment extends BaseEntity {
 
+    public static final short MAX_DEPTH = 2;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "market_post_id", nullable = false)
     private MarketPost marketPost;
@@ -28,6 +30,18 @@ public class Comment extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "parent_id")
     private Comment parent;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Short depth = 0;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reply_to_comment_id")
+    private Comment replyToComment;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reply_to_author_id")
+    private User replyToAuthor;
 
     @Builder.Default
     @Column(name = "is_deleted", nullable = false)

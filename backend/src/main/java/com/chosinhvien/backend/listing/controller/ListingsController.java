@@ -4,6 +4,7 @@ import com.chosinhvien.backend.common.http.ApiResponse;
 import com.chosinhvien.backend.common.http.PageResponse;
 import com.chosinhvien.backend.common.http.ResponseBuilder;
 import com.chosinhvien.backend.common.security.UserPrincipal;
+import com.chosinhvien.backend.listing.common.MarketPostStatus;
 import com.chosinhvien.backend.listing.dto.request.CreateMarketPostRequest;
 import com.chosinhvien.backend.listing.dto.request.MarkSoldRequest;
 import com.chosinhvien.backend.listing.dto.request.MarketPostFilterRequest;
@@ -47,13 +48,15 @@ public class ListingsController {
 
 
     @GetMapping("/users/{sellerId}")
-    @Operation(summary = "UC-10: Xem danh sách tin đăng theo người bán", description = "Công khai. Lấy toàn bộ tin đăng đang bán của một người dùng.")
+    @Operation(summary = "UC-10: Xem danh sách tin đăng theo người bán", description = "Công khai cho ACTIVE/SOLD. Trạng thái HIDDEN chỉ dành cho chính chủ hoặc Admin.")
     public ResponseEntity<ApiResponse<PageResponse<MarketPostSummaryResponse>>> getSellerListings(
             @PathVariable UUID sellerId,
+            @RequestParam(defaultValue = "ACTIVE") MarketPostStatus status,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal UserPrincipal currentUser
     ){
-        PageResponse<MarketPostSummaryResponse> response = listingService.getSellerListings(sellerId, page, size);
+        PageResponse<MarketPostSummaryResponse> response = listingService.getSellerListings(sellerId, status, page, size, currentUser);
         return ResponseBuilder.ok(response);
     }
 

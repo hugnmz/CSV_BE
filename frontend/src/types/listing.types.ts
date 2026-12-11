@@ -116,9 +116,32 @@ export interface CommentItem {
   id: string;
   marketPostId: string;
   author: CommentAuthor;
-  content: string;
+  content: string | null;
   parentId: string | null;
+  depth: number;
+  replyToCommentId: string | null;
+  replyToAuthor: CommentAuthor | null;
+  replyCount: number;
   isDeleted: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CommentDeleteResult {
+  id: string;
+  hasReplies: boolean;
+}
+
+export interface UpdateListingPayload {
+  title: string;
+  description: string;
+  price: number;
+  version: number;
+  locationId?: string | null;
+  mediaAssetIds?: string[];
+  textbookDetail?: {
+    courseCode?: string;
+    lecturerName?: string;
+    edition?: string;
+  };
 }
