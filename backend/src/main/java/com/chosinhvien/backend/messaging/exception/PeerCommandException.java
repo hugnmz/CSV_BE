@@ -50,7 +50,8 @@ public final class PeerCommandException extends BaseBusinessException {
   }
 
   /**
-dịch
+   * Dùng cho dữ liệu sai định dạng hoặc vi phạm protocol.
+   * Retry nguyên request sẽ không giải quyết được lỗi.
    */
   public static PeerCommandException invalid(String code) {
     return new PeerCommandException(
