@@ -7,6 +7,8 @@ import io.minio.SetBucketPolicyArgs;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import java.util.List;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -23,7 +25,10 @@ public class MinioConfig implements DisposableBean {
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
-            .connectionPool(new ConnectionPool(16, 15, TimeUnit.SECONDS))
+            .protocols(List.of(Protocol.HTTP_1_1))
+            .connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+            .addNetworkInterceptor(chain -> chain.proceed(
+                    chain.request().newBuilder().header("Connection", "close").build()))
             .retryOnConnectionFailure(true)
             .build();
 

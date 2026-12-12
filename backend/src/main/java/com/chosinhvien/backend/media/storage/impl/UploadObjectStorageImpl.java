@@ -20,6 +20,7 @@ import io.minio.messages.Part;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -57,14 +58,18 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     public UploadObjectStorageImpl(MediaUploadProperties properties) {
         this.properties = properties;
 
-        // Cấu hình timeout + idle connection pool ngắn hơn keep-alive của AWS S3,
-        // và bật retryOnConnectionFailure để OkHttp tự mở kết nối mới khi S3 đóng socket idle.
+        // Không giữ idle socket (maxIdleConnections=0) + ép HTTP/1.1 + Connection: close
+        // để tránh AWS S3 đóng kết nối keep-alive trước khiến putObject (one-shot InputStream)
+        // bị EOFException / unexpected end of stream (OkHttp không thể tự retry one-shot body).
         this.httpClient = new OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
                 .callTimeout(120, TimeUnit.SECONDS)
-                .connectionPool(new ConnectionPool(16, 15, TimeUnit.SECONDS))
+                .protocols(List.of(Protocol.HTTP_1_1))
+                .connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+                .addNetworkInterceptor(chain -> chain.proceed(
+                        chain.request().newBuilder().header("Connection", "close").build()))
                 .retryOnConnectionFailure(true)
                 .build();
 
