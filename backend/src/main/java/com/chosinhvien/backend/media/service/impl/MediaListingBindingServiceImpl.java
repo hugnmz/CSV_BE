@@ -32,7 +32,7 @@ public class MediaListingBindingServiceImpl implements MediaListingBindingServic
     private final MediaObjectRepository objects;
     @Override
     public void replace(MarketPost post, UUID owner, List<UUID> requested) {
-        if (requested == null || requested.size() > 5
+        if (requested == null || requested.size() > 15
                 || requested.stream().anyMatch(Objects::isNull) || new HashSet<>(requested).size() != requested.size())
             throw MediaException.invalid("INVALID_MEDIA_LIST");
 

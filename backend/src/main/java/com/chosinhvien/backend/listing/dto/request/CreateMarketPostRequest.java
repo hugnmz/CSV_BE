@@ -33,7 +33,7 @@ public class CreateMarketPostRequest {
 
     private UUID locationId;
 
-    @Size(max = 5, message = "Tối đa 5 ảnh cho mỗi tin đăng")
+    @Size(max = 15, message = "Tối đa 15 tệp media cho mỗi tin đăng")
     private List<UUID> mediaAssetIds;
 
     @Valid

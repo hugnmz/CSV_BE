@@ -69,12 +69,6 @@ public class ChatAttachmentStateService {
         }
 
         Instant now = Instant.now();
-        Instant since = now.minus(1, ChronoUnit.DAYS);
-
-        if (repository.reservedBytes(account, since) > properties.getDailyBytes() - request.sizeBytes()
-                || repository.countByOwnerIdAndCreatedAtGreaterThanEqual(account, since) >= properties.getDailyFiles()) {
-            throw new BaseBusinessException(ErrorCode.CHAT_ATTACHMENT_QUOTA);
-        }
 
         return repository.save(
                 ChatAttachment.builder()

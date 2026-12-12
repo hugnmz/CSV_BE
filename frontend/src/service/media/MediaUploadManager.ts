@@ -19,7 +19,7 @@ type Listener = (items: MediaUploadItem[]) => void;
 /**
  * Bộ quản lý phiên upload gắn với vòng đời 1 form soạn thảo (bài đăng hoặc chat).
  * - Tự tạo UploadSession, duy trì heartbeat mỗi 60s.
- * - Quản lý tối đa 5 tệp cho bài đăng, thu hồi ObjectURL, hỗ trợ retry lũy đẳng và sắp xếp thứ tự.
+ * - Quản lý tối đa 15 tệp cho bài đăng, thu hồi ObjectURL, hỗ trợ retry lũy đẳng và sắp xếp thứ tự.
  * - Khi đóng form mà chưa đăng thành công: hủy toàn bộ request đang chạy và đóng session trên server.
  */
 export class MediaUploadManager {

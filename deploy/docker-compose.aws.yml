@@ -19,7 +19,6 @@ services:
       - caddy_config:/config
     networks:
       - edge_net
-      - internal_net
     depends_on:
       backend:
         condition: service_healthy

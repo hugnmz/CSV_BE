@@ -145,7 +145,7 @@ public class ListingServiceImpl implements ListingService {
             marketPost.setTextbookDetail(detail);
         }
 
-        // 9. Gán media (tối đa 5 ảnh/video/file)
+        // 9. Gán media (tối đa 15 ảnh/video/file)
         MediaListingBindingService bindingService = mediaListingBindingServiceProvider.getIfAvailable();
         MarketPost savedPost;
         if (bindingService != null) {
@@ -157,8 +157,8 @@ public class ListingServiceImpl implements ListingService {
         } else {
             // Luồng MVP cũ khi app.media.enabled=false
             if (request.getMediaAssetIds() != null && !request.getMediaAssetIds().isEmpty()) {
-                if (request.getMediaAssetIds().size() > 5) {
-                    throw new BadRequestException("Tối đa 5 ảnh cho mỗi tin đăng");
+                if (request.getMediaAssetIds().size() > 15) {
+                    throw new BadRequestException("Tối đa 15 tệp media cho mỗi tin đăng");
                 }
                 List<MediaAsset> assets = mediaAssetRepository.findAllByIdIn(request.getMediaAssetIds());
                 if (assets.size() != request.getMediaAssetIds().size()) {

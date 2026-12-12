@@ -20,7 +20,7 @@ export const MIB = 1024 * 1024;
 export const MAX_IMAGE_BYTES = 10 * MIB;
 export const MAX_VIDEO_BYTES = 100 * MIB;
 export const MAX_GENERAL_FILE_BYTES = 20 * MIB;
-export const MAX_LISTING_MEDIA_COUNT = 5;
+export const MAX_LISTING_MEDIA_COUNT = 15;
 export const SINGLE_POST_THRESHOLD_BYTES = 10 * MIB;
 export const MULTIPART_CHUNK_BYTES = 5 * MIB;
 

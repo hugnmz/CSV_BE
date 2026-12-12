@@ -32,7 +32,7 @@ export class ChatFileService {
     this.uploads.clear(); chatFileCache.clear(); useFileTransferStore.getState().clear();
   }
   async send(conversationId: string, file: File): Promise<void> {
-    if (!this.current() || !useChatRuntimeStore.getState().attachments || this.uploads.size >= 2) throw new Error('FILE_UNAVAILABLE');
+    if (!this.current() || !useChatRuntimeStore.getState().attachments) throw new Error('FILE_UNAVAILABLE');
     const useNewPipeline = isChatMediaPipelineEnabled();
     if (useNewPipeline) {
       const check = validateMediaFile(file);

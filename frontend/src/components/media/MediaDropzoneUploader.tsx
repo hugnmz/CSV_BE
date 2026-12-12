@@ -126,7 +126,7 @@ export default function MediaDropzoneUploader({
           </div>
           <div className="space-y-0.5">
             <p className="text-xs font-semibold text-slate-800">
-              {isFull ? 'Đã đạt tối đa 5 tệp cho bài đăng' : 'Kéo thả tệp vào đây hoặc nhấn để chọn'}
+              {isFull ? `Đã đạt tối đa ${maxCount} tệp cho bài đăng` : 'Kéo thả tệp vào đây hoặc nhấn để chọn'}
             </p>
             <p className="text-[11px] text-slate-500">
               Ảnh tối đa 10 MiB · Video tối đa 100 MiB · Tài liệu/ZIP tối đa 20 MiB

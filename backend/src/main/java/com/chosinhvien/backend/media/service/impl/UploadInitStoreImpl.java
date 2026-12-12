@@ -103,10 +103,7 @@ public class UploadInitStoreImpl implements UploadInitStore {
             throw MediaException.conflict("UPLOAD_EXPIRED");
         }
 
-        // Bước 5: Kiểm tra hạn mức tần suất (init/phút), số upload đồng thời và quota 24 giờ
-        enforceQuotas(ownerId, request.fileSize(), now);
-
-        // Bước 6: Khởi tạo bản ghi MediaUpload với sourceKey sinh từ UUID (không dùng tên gốc từ client)
+        // Bước 5: Khởi tạo bản ghi MediaUpload với sourceKey sinh từ UUID (không dùng tên gốc từ client)
         TransferMode mode = request.fileSize() > SINGLE_POST_THRESHOLD_BYTES
                 ? TransferMode.MULTIPART
                 : TransferMode.POST;
@@ -167,24 +164,6 @@ public class UploadInitStoreImpl implements UploadInitStore {
                         .build());
 
         return saved;
-    }
-
-    private void enforceQuotas(UUID ownerId, long requestedBytes, Instant now) {
-        long perMinute = uploadRepository.countByOwnerIdAndCreatedAtGreaterThanEqual(
-                ownerId, now.minus(Duration.ofMinutes(1)));
-        if (perMinute >= properties.getPerMinute()) {
-            throw MediaException.conflict("UPLOAD_QUOTA_EXCEEDED");
-        }
-
-        long active = uploadRepository.active(ownerId);
-        if (active >= properties.getActiveUploads()) {
-            throw MediaException.conflict("UPLOAD_QUOTA_EXCEEDED");
-        }
-
-        long dailyUsed = uploadRepository.reserved(ownerId, now.minus(Duration.ofHours(24)));
-        if (dailyUsed + requestedBytes > properties.getDailyBytes()) {
-            throw MediaException.conflict("UPLOAD_QUOTA_EXCEEDED");
-        }
     }
 
     private boolean isSameInitRequest(MediaUpload existing, InitMediaUploadRequest request, String safeFilename) {

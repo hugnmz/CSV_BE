@@ -15,5 +15,5 @@ import java.util.UUID;
 @Repository
 public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
 
-    List<MediaAsset> findAllByIdIn(@Size(max = 5, message = "Tối đa 5 ảnh cho mỗi tin đăng ở giai đoạn MVP") List<UUID> mediaAssetIds);
+    List<MediaAsset> findAllByIdIn(@Size(max = 15, message = "Tối đa 15 tệp media cho mỗi tin đăng") List<UUID> mediaAssetIds);
 }
