@@ -46,6 +46,7 @@ services:
       CHAT_SCANNER_PORT: "3310"
       MEDIA_SCANNER_HOST: clamav
       MEDIA_SCANNER_PORT: "3310"
+      MEDIA_WORKER_KIND: all
       SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE: correlated
       SPRING_RABBITMQ_PUBLISHER_RETURNS: "true"
     networks:

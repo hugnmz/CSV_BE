@@ -27,7 +27,7 @@ public class MediaJobConsumer {
     private final MediaJobProcessor processor;
     private final ObjectMapper objectMapper;
 
-    @RabbitListener(queues = "#{@mediaConsumerQueue}", containerFactory = "mediaListenerFactory")
+    @RabbitListener(queues = "#{@mediaConsumerQueues}", containerFactory = "mediaListenerFactory")
     public void onMessage(Message message, Channel channel) throws IOException {
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
         try {

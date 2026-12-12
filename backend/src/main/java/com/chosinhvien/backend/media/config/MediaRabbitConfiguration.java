@@ -95,10 +95,17 @@ public class MediaRabbitConfiguration {
         return containerFactory;
     }
 
-    // Chọn tên queue lắng nghe dựa trên vai trò của container worker ("video" hoặc "light")
-    @Bean("mediaConsumerQueue")
+    // Chọn danh sách queue lắng nghe dựa trên vai trò của container worker ("video", "all" hoặc "light")
+    @Bean("mediaConsumerQueues")
     @ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
-    public String mediaConsumerQueue(MediaUploadProperties properties) {
-        return "video".equalsIgnoreCase(properties.getWorkerKind()) ? VIDEO_QUEUE : LIGHT_QUEUE;
+    public String[] mediaConsumerQueues(MediaUploadProperties properties) {
+        String kind = properties.getWorkerKind();
+        if ("all".equalsIgnoreCase(kind)) {
+            return new String[]{LIGHT_QUEUE, VIDEO_QUEUE};
+        }
+        if ("video".equalsIgnoreCase(kind)) {
+            return new String[]{VIDEO_QUEUE};
+        }
+        return new String[]{LIGHT_QUEUE};
     }
 }
