@@ -65,11 +65,12 @@ export function refreshAuthSession(version = useAuthStore.getState().sessionVers
   return promise;
 }
 
-async function refreshAccessToken(version: number): Promise<void> {
+export async function refreshAccessToken(version = useAuthStore.getState().sessionVersion): Promise<string> {
   try {
     const data = await refreshAuthSession(version);
     assertCurrent(version);
     useAuthStore.getState().setAccessToken(data.accessToken);
+    return data.accessToken;
   } catch (error: unknown) {
     // Offline/server failure must preserve the account and its durable pending messages.
     if (version === useAuthStore.getState().sessionVersion && axios.isAxiosError(error)

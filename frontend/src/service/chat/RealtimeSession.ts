@@ -1,7 +1,22 @@
 import { Client, type StompConfig } from '@stomp/stompjs';
+import { refreshAccessToken } from '../../api/axiosInstance';
 import { useAuthStore } from '../../stores/authStore';
 import { peerBus } from './PeerBus';
 import { useChatRuntimeStore } from '../../stores/chatRuntimeStore';
+
+function isJwtExpiringSoon(token: string, skewSeconds = 30): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload.exp !== 'number') return false;
+    return payload.exp <= Math.floor(Date.now() / 1000) + skewSeconds;
+  } catch {
+    return false;
+  }
+}
 
 export function resolveWebSocketUrl(): string {
   const explicit = import.meta.env?.VITE_WS_URL as string | undefined;
@@ -89,10 +104,24 @@ export class RealtimeSession {
           await client.deactivate({ force: true });
           return;
         }
-        const token = useAuthStore.getState().accessToken;
+        let token = useAuthStore.getState().accessToken;
         if (!token) {
           await client.deactivate({ force: true });
           return;
+        }
+        if (isJwtExpiringSoon(token)) {
+          try {
+            token = await refreshAccessToken(sessionVersion);
+          } catch {
+            if (!isCurrent()) {
+              await client.deactivate({ force: true });
+            }
+            throw new Error('ACCESS_TOKEN_REFRESH_FAILED');
+          }
+          if (!isCurrent()) {
+            await client.deactivate({ force: true });
+            return;
+          }
         }
         client.connectHeaders = {
           Authorization: `Bearer ${token}`,
