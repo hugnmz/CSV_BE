@@ -50,6 +50,7 @@ public class SecurityConfig {
                 .requestMatchers(
                     "/api/v1/auth/**",
                     "/actuator/health",
+                    "/actuator/prometheus",
                     "/ws/**",
                     "/v3/api-docs/**",
                     "/swagger-ui/**",
