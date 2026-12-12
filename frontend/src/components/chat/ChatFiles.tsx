@@ -51,7 +51,7 @@ export function ChatFileButton({ conversationId }: { conversationId: string }) {
               return;
             }
           } else if (file.size > MAX_FILE_BYTES) {
-            setError('File không được lớn hơn 10 MiB.');
+            setError('File không được lớn hơn 100 MiB.');
             return;
           }
           void chatFileService.send(conversationId, file).catch(() =>

@@ -18,7 +18,7 @@ final class ChatAttachmentContent {
             byte[] buffer = new byte[8192];
             for (int read; (read = input.read(buffer)) != -1;) {
                 count += read;
-                if (count > expectedSize || count > 10L * 1024 * 1024) throw ChatAttachmentStateService.invalid();
+                if (count > expectedSize || count > 100L * 1024 * 1024) throw ChatAttachmentStateService.invalid();
                 output.write(buffer, 0, read); digest.update(buffer, 0, read);
             }
         }

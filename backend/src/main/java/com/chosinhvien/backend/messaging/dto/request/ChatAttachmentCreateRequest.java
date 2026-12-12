@@ -7,6 +7,6 @@ public record ChatAttachmentCreateRequest(
         @NotNull UUID id,
         @NotBlank @Size(max = 255) String filename,
         @NotBlank @Size(max = 100) String contentType,
-        @Min(0) @Max(10485760) long sizeBytes,
+        @Min(0) @Max(104857600) long sizeBytes,
         @NotNull @Pattern(regexp = "[0-9a-f]{64}") String sha256
 ) { }

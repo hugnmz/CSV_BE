@@ -1,6 +1,6 @@
 import { isUuid } from './chatValidation';
 
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const FILE_CHUNK_BYTES = 16384;
 const HEADER_BYTES = 32;
 const MAGIC = 0x43534631;
