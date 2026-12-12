@@ -21,6 +21,8 @@ public class ChatPersistBatchWorker implements ChannelAwareBatchMessageListener 
     private final ChatBatchPersistenceService batchPersistenceService;
     private final ObjectMapper objectMapper;
 
+
+    // nhận vào 1 list message từ rabbit
     @Override
     public void onMessageBatch(List<Message> messages, Channel channel) {
         if (messages == null || messages.isEmpty()) {
@@ -30,6 +32,8 @@ public class ChatPersistBatchWorker implements ChannelAwareBatchMessageListener 
         List<ChatPersistEnvelope> validEnvelopes = new ArrayList<>(messages.size());
         List<Long> validTags = new ArrayList<>(messages.size());
 
+
+        // xử lý batch message
         for (Message message : messages) {
             long tag = message.getMessageProperties().getDeliveryTag();
             try {

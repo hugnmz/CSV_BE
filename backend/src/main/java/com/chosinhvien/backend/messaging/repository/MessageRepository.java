@@ -2,6 +2,7 @@ package com.chosinhvien.backend.messaging.repository;
 
 import com.chosinhvien.backend.messaging.entity.Message;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,8 +14,14 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public interface MessageRepository extends JpaRepository<Message, UUID> {
+public interface MessageRepository extends JpaRepository<Message, UUID>, MessageBatchRepository {
     boolean existsByAttachmentId(UUID attachmentId);
+
+    @Query("SELECT m.clientMessageId FROM Message m " +
+           "WHERE m.conversation.id = :conversationId AND m.clientMessageId IN :clientMessageIds")
+    List<UUID> findExistingClientMessageIds(
+            @Param("conversationId") UUID conversationId,
+            @Param("clientMessageIds") Collection<UUID> clientMessageIds);
 
     @Query("select coalesce(max(m.sequenceNumber), 0L) from Message m where m.conversation.id = :conversationId")
     long findMaxSequence(@Param("conversationId") UUID conversationId);

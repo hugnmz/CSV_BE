@@ -15,7 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public interface ConversationRepository extends JpaRepository<Conversation, UUID> {
+public interface ConversationRepository extends JpaRepository<Conversation, UUID>, ConversationBatchRepository {
     // Stream cũ có thể đến lệch thứ tự; không cho timestamp hội thoại lùi lại.
     @Modifying(flushAutomatically = true)
     @Query("""

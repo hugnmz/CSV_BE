@@ -4,8 +4,6 @@ import com.chosinhvien.backend.auth.dto.response.AuthResponse;
 import com.chosinhvien.backend.auth.dto.request.GoogleCallbackRequest;
 import com.chosinhvien.backend.auth.dto.request.TokenRefreshRequest;
 import com.chosinhvien.backend.auth.dto.response.UserProfileResponse;
-import com.chosinhvien.backend.auth.mapper.UserMapper;
-import com.chosinhvien.backend.auth.repository.UserRepository;
 import com.chosinhvien.backend.auth.service.AuthService;
 import com.chosinhvien.backend.auth.service.GoogleAuthService;
 import com.chosinhvien.backend.common.http.ApiResponse;
@@ -34,8 +32,6 @@ public class AuthController {
 
     private final AuthService authService;
     private final GoogleAuthService googleAuthService;
-    private final UserRepository userRepository;
-    private final UserMapper userMapper;
     private final com.chosinhvien.backend.common.security.JwtTokenProvider tokenProvider;
 
     private static final String REFRESH_COOKIE = "refresh_token";

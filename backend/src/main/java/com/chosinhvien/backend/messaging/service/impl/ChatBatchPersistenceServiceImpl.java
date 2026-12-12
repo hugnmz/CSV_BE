@@ -10,7 +10,6 @@ import com.chosinhvien.backend.messaging.repository.MessageRepository;
 import com.chosinhvien.backend.messaging.service.ChatBatchPersistenceService;
 import com.chosinhvien.backend.messaging.service.model.BatchDedupKey;
 import com.chosinhvien.backend.messaging.service.model.SequencedPersistRow;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,10 +20,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,27 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceService {
 
-    private static final String INSERT_SQL = """
-            INSERT INTO messages (
-                id, conversation_id, sender_id, content, sequence_number,
-                client_message_id, attachment_id, kind, metadata, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?)
-            ON CONFLICT (conversation_id, sender_id, client_message_id) DO NOTHING
-            """;
-
-    private static final String UPDATE_CONVERSATION_SQL = """
-            UPDATE conversations
-            SET updated_at = CASE
-                WHEN updated_at IS NULL OR updated_at < ? THEN ?
-                ELSE updated_at
-            END
-            WHERE id = ?
-            """;
-
     private final ConversationRepository conversationRepository;
     private final ChatCounterRepository counterRepository;
     private final MessageRepository messageRepository;
-    private final JdbcTemplate jdbcTemplate;
     private final ObjectProvider<MediaChatBindingService> mediaChatBindingProvider;
 
     @Override
@@ -137,32 +116,8 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
             return 0;
         }
 
-        jdbcTemplate.batchUpdate(INSERT_SQL, rowsToInsert, rowsToInsert.size(), (ps, row) -> {
-            ChatPersistEnvelope env = row.envelope();
-            UUID messageId = env.id() != null ? env.id() : UUID.randomUUID();
-            Instant createdAt = env.createdAt() != null ? env.createdAt() : Instant.now();
-            String kind = env.kind() != null ? env.kind() : "TEXT";
-            String metadata = env.metadata() != null ? env.metadata() : "{\"version\":1}";
-
-            ps.setObject(1, messageId);
-            ps.setObject(2, env.conversationId());
-            ps.setObject(3, env.senderId());
-            ps.setString(4, env.content());
-            ps.setLong(5, row.sequenceNumber());
-            ps.setObject(6, env.clientMessageId());
-            ps.setObject(7, env.attachmentId());
-            ps.setString(8, kind);
-            ps.setString(9, metadata);
-            ps.setTimestamp(10, Timestamp.from(createdAt));
-        });
-
-        List<Map.Entry<UUID, Instant>> timestampUpdates = new ArrayList<>(conversationTimestamps.entrySet());
-        jdbcTemplate.batchUpdate(UPDATE_CONVERSATION_SQL, timestampUpdates, timestampUpdates.size(), (ps, item) -> {
-            Timestamp ts = Timestamp.from(item.getValue());
-            ps.setTimestamp(1, ts);
-            ps.setTimestamp(2, ts);
-            ps.setObject(3, item.getKey());
-        });
+        messageRepository.insertBatchIgnoreConflicts(rowsToInsert);
+        conversationRepository.batchAdvanceUpdatedAt(conversationTimestamps);
 
         MediaChatBindingService mediaBinding = mediaChatBindingProvider != null
                 ? mediaChatBindingProvider.getIfAvailable()
@@ -191,17 +146,6 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
         if (clientIds.isEmpty()) {
             return Set.of();
         }
-        String placeholders = clientIds.stream().map(ignored -> "?").collect(Collectors.joining(","));
-        Object[] args = new Object[clientIds.size() + 1];
-        args[0] = conversationId;
-        for (int index = 0; index < clientIds.size(); index++) {
-            args[index + 1] = clientIds.get(index);
-        }
-        List<UUID> found = jdbcTemplate.query(
-                "SELECT client_message_id FROM messages WHERE conversation_id = ? AND client_message_id IN (" + placeholders + ")",
-                (rs, rowNum) -> rs.getObject(1, UUID.class),
-                args
-        );
-        return new HashSet<>(found);
+        return new HashSet<>(messageRepository.findExistingClientMessageIds(conversationId, clientIds));
     }
 }
