@@ -18,6 +18,7 @@ import io.minio.messages.DeleteObject;
 import io.minio.messages.Item;
 import io.minio.messages.Part;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -56,13 +57,15 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     public UploadObjectStorageImpl(MediaUploadProperties properties) {
         this.properties = properties;
 
-        // Cấu hình timeout rõ ràng cho OkHttp để không treo vô hạn khi MinIO chậm hoặc mất kết nối
+        // Cấu hình timeout + idle connection pool ngắn hơn keep-alive của AWS S3,
+        // và bật retryOnConnectionFailure để OkHttp tự mở kết nối mới khi S3 đóng socket idle.
         this.httpClient = new OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
                 .callTimeout(120, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false)
+                .connectionPool(new ConnectionPool(16, 15, TimeUnit.SECONDS))
+                .retryOnConnectionFailure(true)
                 .build();
 
         // Client nội bộ kết nối thẳng tới endpoint nội bộ của MinIO (dùng cho stat/read/write/delete/multipart)
