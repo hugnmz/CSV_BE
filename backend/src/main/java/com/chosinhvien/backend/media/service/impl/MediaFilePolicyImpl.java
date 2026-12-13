@@ -95,15 +95,18 @@ public class MediaFilePolicyImpl implements MediaFilePolicy {
         // Kiểm tra dung lượng theo chính loại nội dung phát hiện thực tế
         validate(detected, size);
 
-        // Cho phép tài liệu Office OOXML (vốn là container ZIP) và CSV (được nhận dạng là text/plain)
+        // Cho phép tài liệu Office OOXML (vốn là container ZIP), CSV (text/plain), và MP4/QuickTime (cùng container ISO ftyp)
         boolean officeZip = "application/zip".equals(detected)
                 && declared.startsWith("application/vnd.openxmlformats-officedocument.");
         boolean csvAsText = "text/csv".equals(declared) && "text/plain".equals(detected);
+        boolean isoVideoAlias = ("video/mp4".equals(declared) && "video/quicktime".equals(detected))
+                || ("video/quicktime".equals(declared) && "video/mp4".equals(detected));
 
         if (!"application/octet-stream".equals(declared)
                 && !declared.equals(detected)
                 && !officeZip
-                && !csvAsText) {
+                && !csvAsText
+                && !isoVideoAlias) {
             throw MediaException.rejected("MIME_MISMATCH");
         }
     }
