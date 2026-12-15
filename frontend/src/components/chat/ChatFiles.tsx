@@ -292,10 +292,10 @@ export function ChatAttachmentMessage({ id, filename }: { id: string; filename: 
     return () => observer.disconnect();
   }, [visible, looksLikeImage, looksLikeVideo]);
 
-  // Tải metadata + Presigned GET URL cho ảnh/video khi đã visible
+  // Tải metadata + Presigned GET URL cho ảnh/video khi đã visible (không ghi đè cachedPreview đang hiển thị)
   useEffect(() => {
     if (!visible || (!looksLikeImage && !looksLikeVideo)) return;
-    if (meta?.mediaUrl) return;
+    if (cachedPreview || meta?.mediaUrl) return;
 
     const controller = new AbortController();
     void chatAttachmentApi
@@ -306,12 +306,12 @@ export function ChatAttachmentMessage({ id, filename }: { id: string; filename: 
         if (res.thumbnailUrl) setThumbUrl(res.thumbnailUrl);
       })
       .catch(() => {
-        // Nếu chưa có cached preview mới báo lỗi
+        // ignore
       });
     return () => controller.abort();
-  }, [id, visible, looksLikeImage, looksLikeVideo, meta?.mediaUrl]);
+  }, [id, visible, looksLikeImage, looksLikeVideo, cachedPreview, meta?.mediaUrl]);
 
-  const handleRefreshPresignedUrl = async () => {
+  const handleMediaError = async () => {
     if (refreshedOnce) return;
     setRefreshedOnce(true);
     try {
@@ -339,18 +339,7 @@ export function ChatAttachmentMessage({ id, filename }: { id: string; filename: 
       link.click();
       link.remove();
     } catch {
-      // Fallback sang endpoint stream cũ nếu cần
-      try {
-        const result = await chatFileService.download(id, controller.signal);
-        const url = URL.createObjectURL(new Blob([result.bytes], { type: 'application/octet-stream' }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = result.attachment.filename;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } catch {
-        if (!controller.signal.aborted) setError('Không thể tải tệp lúc này.');
-      }
+      if (!controller.signal.aborted) setError('Không thể tải tệp lúc này.');
     } finally {
       if (request.current === controller) setBusy(false);
     }
@@ -373,7 +362,7 @@ export function ChatAttachmentMessage({ id, filename }: { id: string; filename: 
               src={mediaUrl}
               alt={filename}
               loading="lazy"
-              onError={() => void handleRefreshPresignedUrl()}
+              onError={() => void handleMediaError()}
               className="block max-h-64 max-w-[240px] rounded-xl object-cover"
             />
           </button>
@@ -403,7 +392,7 @@ export function ChatAttachmentMessage({ id, filename }: { id: string; filename: 
             controls
             playsInline
             preload="metadata"
-            onError={() => void handleRefreshPresignedUrl()}
+            onError={() => void handleMediaError()}
             className="block max-h-64 max-w-[260px] rounded-xl bg-black"
           />
         ) : (

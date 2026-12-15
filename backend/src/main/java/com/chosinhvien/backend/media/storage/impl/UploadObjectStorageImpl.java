@@ -17,6 +17,7 @@ import io.minio.messages.*;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ContentDisposition;
@@ -56,13 +57,15 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     public UploadObjectStorageImpl(MediaUploadProperties properties) {
         this.properties = properties;
 
-        // Bật HTTP Keep-Alive (idle 30s) để tái sử dụng TCP/TLS với MinIO/S3, giảm latency bắt tay lặp lại
+        // AWS S3 đóng socket keep-alive rảnh rất nhanh (~5-10s), nên giữ idle tối đa 4s + HTTP/1.1
+        // kết hợp retry repeatable từ Path trong writeWithTags để vừa nhanh vừa không bị EOFException/Broken pipe.
         this.httpClient = new OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
                 .callTimeout(120, TimeUnit.SECONDS)
-                .connectionPool(new ConnectionPool(10, 30, TimeUnit.SECONDS))
+                .protocols(List.of(Protocol.HTTP_1_1))
+                .connectionPool(new ConnectionPool(5, 4, TimeUnit.SECONDS))
                 .retryOnConnectionFailure(true)
                 .build();
 
@@ -342,27 +345,39 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     @Override
     public void writeWithTags(
             String bucket, String key, Path file, String contentType, boolean publicCache, Map<String, String> tags) {
-        try {
-            Map<String, String> headers = new HashMap<>();
-            headers.put(
-                    "Cache-Control",
-                    publicCache ? "public, max-age=31536000, immutable" : "no-store");
+        Map<String, String> headers = new HashMap<>();
+        headers.put(
+                "Cache-Control",
+                publicCache ? "public, max-age=31536000, immutable" : "no-store");
 
-            // Dùng UploadObjectArgs đọc trực tiếp từ Path để hỗ trợ retry an toàn với HTTP Keep-Alive
-            UploadObjectArgs.Builder builder = UploadObjectArgs.builder()
-                    .bucket(bucket)
-                    .object(key)
-                    .filename(file.toAbsolutePath().toString())
-                    .contentType(contentType)
-                    .headers(headers);
-            if (tags != null && !tags.isEmpty()) {
-                builder.tags(tags);
+        Exception lastError = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                UploadObjectArgs.Builder builder = UploadObjectArgs.builder()
+                        .bucket(bucket)
+                        .object(key)
+                        .filename(file.toAbsolutePath().toString())
+                        .contentType(contentType)
+                        .headers(headers);
+                if (tags != null && !tags.isEmpty()) {
+                    builder.tags(tags);
+                }
+                internalClient.uploadObject(builder.build());
+                return;
+            } catch (java.io.IOException ex) {
+                lastError = ex;
+                // Xóa socket rảnh bị S3 đóng nửa chừng trước khi thử lại từ file Path (100% repeatable)
+                httpClient.connectionPool().evictAll();
+                if (attempt < 3) {
+                    log.debug("Thử lại ghi object {}/{} lần {} sau lỗi mạng S3: {}", bucket, key, attempt + 1, ex.getMessage());
+                }
+            } catch (Exception ex) {
+                log.warn("Không thể ghi thành phẩm lên MinIO bucket={}, key={}", bucket, key, ex);
+                throw MediaException.unavailable();
             }
-            internalClient.uploadObject(builder.build());
-        } catch (Exception ex) {
-            log.warn("Không thể ghi thành phẩm lên MinIO bucket={}, key={}", bucket, key, ex);
-            throw MediaException.unavailable();
         }
+        log.warn("Không thể ghi thành phẩm lên MinIO sau 3 lần thử bucket={}, key={}", bucket, key, lastError);
+        throw MediaException.unavailable();
     }
 
     @Override
