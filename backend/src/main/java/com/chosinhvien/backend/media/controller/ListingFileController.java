@@ -1,10 +1,11 @@
 package com.chosinhvien.backend.media.controller;
 
+import com.chosinhvien.backend.common.http.ApiResponse;
+import com.chosinhvien.backend.common.http.ResponseBuilder;
 import com.chosinhvien.backend.media.dto.response.DownloadResponse;
-import com.chosinhvien.backend.media.dto.response.ReferenceResponse;
+import com.chosinhvien.backend.media.dto.response.PresignedDownloadUrlResponse;
 import com.chosinhvien.backend.media.service.ListingFileDeliveryService;
 import lombok.RequiredArgsConstructor;
-import com.chosinhvien.backend.media.service.ListingMediaLifecycleService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.*;
@@ -20,10 +21,20 @@ public class ListingFileController {
 
     private final ListingFileDeliveryService listingFileDeliveryService;
 
-    @GetMapping("/api/v1/listings/{post}/media/{asset}/content")
-    public ResponseEntity<InputStreamResource> download(@PathVariable UUID post, @PathVariable UUID asset){
+    // Cấp Presigned GET URL ngắn hạn (Content-Disposition: attachment) để trình duyệt tải thẳng từ S3/MinIO
+    @GetMapping("/api/v1/listings/{post}/media/{asset}/url")
+    public ResponseEntity<ApiResponse<PresignedDownloadUrlResponse>> presignUrl(
+            @PathVariable UUID post, @PathVariable UUID asset) {
+        PresignedDownloadUrlResponse response =
+                listingFileDeliveryService.presignDownload(listingFileDeliveryService.authorize(post, asset));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ResponseBuilder.ok(response).getBody());
+    }
 
-        // xác thực quyền xem có được mwor file ko
+    // Giữ tương thích ngược cho client cũ đang tải trực tiếp qua stream Backend
+    @GetMapping("/api/v1/listings/{post}/media/{asset}/content")
+    public ResponseEntity<InputStreamResource> download(@PathVariable UUID post, @PathVariable UUID asset) {
         DownloadResponse d = listingFileDeliveryService.open(listingFileDeliveryService.authorize(post, asset));
 
         return ResponseEntity.ok().cacheControl(CacheControl.noCache())

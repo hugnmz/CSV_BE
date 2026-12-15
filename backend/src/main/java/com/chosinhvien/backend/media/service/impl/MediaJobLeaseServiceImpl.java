@@ -3,6 +3,7 @@ package com.chosinhvien.backend.media.service.impl;
 import com.chosinhvien.backend.media.common.*;
 import com.chosinhvien.backend.media.config.MediaRabbitConfiguration;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
+import com.chosinhvien.backend.media.dto.response.MediaStatusEvent;
 import com.chosinhvien.backend.media.dto.response.RenderedArtifact;
 import com.chosinhvien.backend.media.entity.MediaJob;
 import com.chosinhvien.backend.media.entity.MediaObject;
@@ -13,6 +14,7 @@ import com.chosinhvien.backend.media.model.PublishedObject;
 import com.chosinhvien.backend.media.repository.*;
 import com.chosinhvien.backend.media.service.ChatUploadBridge;
 import com.chosinhvien.backend.media.service.MediaJobLeaseService;
+import com.chosinhvien.backend.media.service.MediaStatusNotifier;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -22,18 +24,21 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * Triển khai quản lý transaction ngắn cho vòng đời MediaJob.
- * Mọi cập nhật đều kiểm tra leaseToken + trạng thái upload để chống worker cũ ghi đè kết quả.
+ * Quản lý transaction ngắn cho vòng đời MediaJob (VIDEO):
+ * - Dùng batch lock MediaObject (không N+1).
+ * - Đẩy STOMP /user/queue/media-status sau khi commit READY / REJECTED / FAILED.
  */
 @Service
 @ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
 public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
 
-    // Lịch retry cho lỗi hạ tầng: 30 giây -> 2 phút -> 10 phút (tối đa 3 lần thử lại)
     private static final int MAX_ATTEMPTS = 4;
     private static final long[] RETRY_DELAY_SECONDS = {30L, 120L, 600L};
 
@@ -43,6 +48,7 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
     private final MediaAssetRepository assetRepository;
     private final MediaOutboxRepository outboxRepository;
     private final ChatUploadBridge chatUploadBridge;
+    private final MediaStatusNotifier statusNotifier;
     private final MediaUploadProperties properties;
     private final Clock clock;
 
@@ -53,6 +59,7 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
             MediaAssetRepository assetRepository,
             MediaOutboxRepository outboxRepository,
             ChatUploadBridge chatUploadBridge,
+            MediaStatusNotifier statusNotifier,
             MediaUploadProperties properties,
             @Qualifier("mediaClock") Clock clock) {
         this.jobRepository = jobRepository;
@@ -61,6 +68,7 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
         this.assetRepository = assetRepository;
         this.outboxRepository = outboxRepository;
         this.chatUploadBridge = chatUploadBridge;
+        this.statusNotifier = statusNotifier;
         this.properties = properties;
         this.clock = clock;
     }
@@ -74,7 +82,6 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
         }
         Instant now = clock.instant();
 
-        // Bỏ qua nếu job đã kết thúc hoặc đang được worker khác giữ lease còn hạn
         if (job.getStatus() == JobStatus.DONE || job.getStatus() == JobStatus.CANCELLED || job.getStatus() == JobStatus.FAILED) {
             return Optional.empty();
         }
@@ -121,7 +128,6 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
     public UUID registerCandidate(
             UUID uploadId, String bucket, String key, ObjectRole role, UUID attemptToken, RenderedArtifact artifact) {
         Instant now = clock.instant();
-        // Ghi trước bản ghi sổ cái với deleteRequested=true để đảm bảo dọn được nếu worker crash giữa chừng
         MediaObject saved = objectRepository.save(
                 MediaObject.builder()
                         .uploadId(uploadId)
@@ -137,7 +143,7 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
                         .durationMs(artifact.durationMs())
                         .retained(false)
                         .deleteRequested(true)
-                        .deleteAfter(now.plus(Duration.ofMinutes(30)))
+                        .deleteAfter(now.plus(Duration.ofHours(24)))
                         .build());
         return saved.getId();
     }
@@ -158,28 +164,24 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
         }
 
         Instant now = clock.instant();
+        List<UUID> pubIds = published.stream().map(PublishedObject::objectId).toList();
+        Map<UUID, MediaObject> lockedObjects = objectRepository.lockAllByIdInOrderById(pubIds).stream()
+                .collect(Collectors.toMap(MediaObject::getId, Function.identity()));
+
         MediaObject primaryObject = null;
         MediaObject thumbnailObject = null;
-
-        // Xác nhận giữ lại các object thành phẩm thuộc attempt vừa hoàn thành
         for (PublishedObject pub : published) {
-            MediaObject obj = objectRepository.lock(pub.objectId()).orElseThrow();
+            MediaObject obj = lockedObjects.get(pub.objectId());
+            if (obj == null) {
+                throw new IllegalStateException("Thiếu MediaObject candidate id=" + pub.objectId());
+            }
             obj.setRetained(true);
             obj.setDeleteRequested(false);
-            if (pub.role() == ObjectRole.ORIGINAL || (pub.role() == ObjectRole.DISPLAY && primaryObject == null)) {
+            if (pub.role() == ObjectRole.DISPLAY && primaryObject == null) {
                 primaryObject = obj;
             }
             if (pub.role() == ObjectRole.THUMBNAIL) {
                 thumbnailObject = obj;
-            }
-        }
-
-        // Chỉ lên lịch xóa bản nguồn quarantine SAU KHI thành phẩm đã được giữ bền vững
-        for (MediaObject obj : objectRepository.findByUploadIdOrderById(upload.getId())) {
-            if (obj.getRole() == ObjectRole.SOURCE) {
-                obj.setRetained(false);
-                obj.setDeleteRequested(true);
-                obj.setDeleteAfter(now);
             }
         }
 
@@ -204,13 +206,22 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
                 asset.setErrorMessage(null);
             });
         } else if (upload.getPurpose() == UploadPurpose.CHAT && primaryObject != null) {
-            chatUploadBridge.ready(upload, primaryObject);
+            chatUploadBridge.ready(upload, primaryObject, thumbnailObject);
         }
 
         job.setStatus(JobStatus.DONE);
         job.setLeaseToken(null);
         job.setLeaseUntil(null);
         job.setErrorCode(null);
+
+        statusNotifier.notifyAfterCommit(
+                upload.getOwnerId(),
+                new MediaStatusEvent(
+                        upload.getId(),
+                        UploadStatus.READY,
+                        upload.getMediaAssetId(),
+                        upload.getChatAttachmentId(),
+                        null));
         return true;
     }
 
@@ -236,14 +247,10 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
         job.setNextAttemptAt(nextAttempt);
         job.setErrorCode(errorCode);
 
-        MediaUpload upload = uploadRepository.findById(job.getUploadId()).orElse(null);
-        String routingKey = upload != null && upload.getKind() == UploadKind.VIDEO
-                ? MediaRabbitConfiguration.VIDEO_QUEUE
-                : MediaRabbitConfiguration.LIGHT_QUEUE;
         outboxRepository.save(
                 MediaOutbox.builder()
                         .jobId(job.getId())
-                        .routingKey(routingKey)
+                        .routingKey(MediaRabbitConfiguration.VIDEO_QUEUE)
                         .nextAttemptAt(nextAttempt)
                         .attempts(0)
                         .build());
@@ -263,7 +270,8 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
         Instant now = clock.instant();
         MediaUpload upload = uploadRepository.lock(job.getUploadId()).orElse(null);
         if (upload != null && upload.getStatus() == UploadStatus.PROCESSING) {
-            upload.setStatus(policyRejected ? UploadStatus.REJECTED : UploadStatus.FAILED);
+            UploadStatus finalStatus = policyRejected ? UploadStatus.REJECTED : UploadStatus.FAILED;
+            upload.setStatus(finalStatus);
             upload.setProcessedAt(now);
             upload.setErrorCode(errorCode);
 
@@ -275,11 +283,16 @@ public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
             }
             chatUploadBridge.unavailable(upload, false);
 
-            for (MediaObject obj : objectRepository.findByUploadIdOrderById(upload.getId())) {
-                obj.setRetained(false);
-                obj.setDeleteRequested(true);
-                obj.setDeleteAfter(now);
-            }
+            objectRepository.markDeleteRequestedByUploadIds(List.of(upload.getId()), now);
+
+            statusNotifier.notifyAfterCommit(
+                    upload.getOwnerId(),
+                    new MediaStatusEvent(
+                            upload.getId(),
+                            finalStatus,
+                            upload.getMediaAssetId(),
+                            upload.getChatAttachmentId(),
+                            errorCode));
         }
 
         job.setStatus(JobStatus.FAILED);

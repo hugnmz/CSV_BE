@@ -118,3 +118,5 @@ app:
     region: ${MEDIA_MINIO_REGION:${minio.region:us-east-1}}
     scanner-host: ${MEDIA_SCANNER_HOST:${CHAT_SCANNER_HOST:127.0.0.1}}
     scanner-port: ${MEDIA_SCANNER_PORT:${CHAT_SCANNER_PORT:3310}}
+    session-ttl: ${MEDIA_SESSION_TTL:10m}
+    credential-ttl: ${MEDIA_CREDENTIAL_TTL:10m}

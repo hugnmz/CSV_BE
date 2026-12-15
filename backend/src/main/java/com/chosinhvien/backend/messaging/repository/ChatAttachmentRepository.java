@@ -33,4 +33,15 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
             order by a.nextAttemptAt
             """)
     List<UUID> work(@Param("now") Instant now, Pageable page);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+        UPDATE ChatAttachment a
+        SET a.state = :state
+        WHERE a.id IN :ids
+        """)
+    int updateStateByIds(
+            @Param("ids") List<UUID> ids,
+            @Param("state") ChatAttachmentState state
+    );
 }

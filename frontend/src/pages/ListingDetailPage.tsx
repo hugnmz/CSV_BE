@@ -190,15 +190,14 @@ export default function ListingDetailPage() {
     if (!post || downloadingAssetId) return;
     setDownloadingAssetId(media.id);
     try {
-      const blob = await mediaUploadApi.downloadListingFile(post.id, media.id);
-      const url = URL.createObjectURL(blob);
+      const presigned = await mediaUploadApi.getListingFileDownloadUrl(post.id, media.id);
       const link = document.createElement('a');
-      link.href = url;
-      link.download = media.originalName || 'attachment';
+      link.href = presigned.url;
+      link.download = media.originalName || presigned.filename || 'attachment';
+      link.rel = 'noopener noreferrer';
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setOwnerActionError('Không thể tải tệp đính kèm lúc này.');
     } finally {

@@ -19,6 +19,7 @@ import {
   type LocalUploadStage,
   type MediaUploadItem,
 } from '../../types/media.types';
+import CircularUploadProgress from './CircularUploadProgress';
 
 interface MediaDropzoneUploaderProps {
   items: MediaUploadItem[];
@@ -162,12 +163,20 @@ export default function MediaDropzoneUploader({
                 key={item.localId}
                 className="flex items-center gap-3 p-2.5 rounded-2xl bg-white border border-slate-200/80 shadow-2xs transition-all"
               >
-                {/* Ảnh thumbnail hoặc biểu tượng đại diện */}
-                <div className="relative w-13 h-13 rounded-xl overflow-hidden bg-slate-100 border border-slate-200/70 flex-shrink-0 flex items-center justify-center">
+                {/* Ảnh/Video preview tức thì kèm vòng xoay tiến trình phủ trực tiếp */}
+                <div className="relative w-14 h-14 rounded-xl overflow-hidden bg-slate-100 border border-slate-200/70 flex-shrink-0 flex items-center justify-center">
                   {item.kind === 'IMAGE' && item.previewUrl ? (
                     <img
                       src={item.previewUrl}
                       alt={item.filename}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : item.kind === 'VIDEO' && item.previewUrl ? (
+                    <video
+                      src={item.previewUrl}
+                      muted
+                      playsInline
+                      preload="metadata"
                       className="w-full h-full object-cover"
                     />
                   ) : item.kind === 'VIDEO' ? (
@@ -182,8 +191,21 @@ export default function MediaDropzoneUploader({
                     </div>
                   )}
 
+                  {/* Phủ mờ + vòng xoay tiến trình SVG ngay trên thumbnail khi đang tải/xử lý */}
+                  {isWorking && (
+                    <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
+                      <CircularUploadProgress
+                        progress={item.progress}
+                        indeterminate={item.stage !== 'UPLOADING'}
+                        size={36}
+                        strokeWidth={3}
+                        label={meta.label}
+                      />
+                    </div>
+                  )}
+
                   {/* Nhãn ảnh bìa cho phần tử đầu tiên */}
-                  {idx === 0 && (
+                  {idx === 0 && !isWorking && (
                     <span className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-white text-[9px] font-bold text-center py-0.5">
                       Bìa
                     </span>

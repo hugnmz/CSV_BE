@@ -5,7 +5,7 @@
 const SUBTLE_FAST_THRESHOLD = 4 * 1024 * 1024; // <= 4 MiB dùng thẳng Web Crypto phần cứng
 const HASH_CHUNK_BYTES = 2 * 1024 * 1024;
 const LISTING_IMAGE_MAX_EDGE = 1920;
-const LISTING_IMAGE_TARGET_BYTES = 1024 * 1024;
+const LISTING_IMAGE_TARGET_BYTES = Math.round(1.5 * 1024 * 1024);
 
 // Hằng số chuẩn FIPS 180-4 cho SHA-256 streaming
 const K = new Uint32Array([
@@ -145,13 +145,13 @@ export async function computeFileSha256(file: Blob, signal?: AbortSignal): Promi
   return hasher.digestHex();
 }
 
-// Tiền xử lý ảnh bài đăng: resize cạnh dài tối đa 1920px và nén JPEG mục tiêu ~1 MiB
-// Lưu ý: chỉ áp dụng cho ảnh bài đăng; chat luôn giữ nguyên byte gốc.
+// Tiền xử lý ảnh nhẹ phía client: chỉ resize/nén WebP khi cạnh dài > 1920px hoặc > 1.5 MiB
+// Ưu tiên OffscreenCanvas + image/webp (fallback JPEG nếu trình duyệt cũ không hỗ trợ WebP).
 export async function optimizeListingImage(file: File): Promise<File> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     return file;
   }
-  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') {
+  if (typeof createImageBitmap !== 'function') {
     return file;
   }
 
@@ -171,35 +171,60 @@ export async function optimizeListingImage(file: File): Promise<File> {
       const targetW = Math.max(1, Math.round(width * scale));
       const targetH = Math.max(1, Math.round(height * scale));
 
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return file;
+      let blob: Blob | null = null;
+      let outMime: 'image/webp' | 'image/jpeg' = 'image/webp';
 
-      // Vẽ nền trắng để chuyển ảnh PNG/WebP có alpha sang JPEG sạch
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, targetW, targetH);
-      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
-
-      // Thử nén lần lượt ở chất lượng 0.85 -> 0.72 để tiến gần mục tiêu 1 MiB
-      let blob = await canvasToBlob(canvas, 'image/jpeg', 0.85);
-      if (blob && blob.size > LISTING_IMAGE_TARGET_BYTES) {
-        const smaller = await canvasToBlob(canvas, 'image/jpeg', 0.72);
-        if (smaller) blob = smaller;
+      if (typeof OffscreenCanvas !== 'undefined') {
+        const offscreen = new OffscreenCanvas(targetW, targetH);
+        const ctx = offscreen.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+          try {
+            const candidate = await offscreen.convertToBlob({ type: 'image/webp', quality: 0.85 });
+            if (candidate.type === 'image/webp') {
+              blob = candidate;
+            }
+          } catch {
+            // Fallback sang JPEG bên dưới
+          }
+          if (!blob) {
+            outMime = 'image/jpeg';
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, targetW, targetH);
+            ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+            blob = await offscreen.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+          }
+        }
+      } else if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return file;
+        ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+        const webpBlob = await canvasToBlob(canvas, 'image/webp', 0.85);
+        if (webpBlob && webpBlob.type === 'image/webp') {
+          blob = webpBlob;
+        } else {
+          outMime = 'image/jpeg';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+          blob = await canvasToBlob(canvas, 'image/jpeg', 0.85);
+        }
       }
 
       if (!blob || (!needsResize && blob.size >= file.size)) {
         return file;
       }
 
+      const ext = outMime === 'image/webp' ? 'webp' : 'jpg';
       const baseName = file.name.replace(/\.[^.]+$/, '');
-      return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+      return new File([blob], `${baseName}.${ext}`, { type: outMime, lastModified: Date.now() });
     } finally {
       bitmap.close();
     }
   } catch {
-    // Fallback an toàn: nếu trình duyệt không giải mã được thì gửi nguyên file để server kiểm dịch
     return file;
   }
 }

@@ -3,6 +3,7 @@ package com.chosinhvien.backend.messaging.controller;
 import com.chosinhvien.backend.common.http.ApiResponse;
 import com.chosinhvien.backend.common.http.ResponseBuilder;
 import com.chosinhvien.backend.common.security.UserPrincipal;
+import com.chosinhvien.backend.media.dto.response.PresignedDownloadUrlResponse;
 import com.chosinhvien.backend.messaging.dto.request.ChatAttachmentCreateRequest;
 import com.chosinhvien.backend.messaging.dto.response.ChatAttachmentResponse;
 import com.chosinhvien.backend.messaging.service.ChatAttachmentService;
@@ -56,6 +57,15 @@ public class ChatAttachmentController {
             @PathVariable UUID id
     ) {
         return noStore(attachments.get(user.getId(), id));
+    }
+
+    @GetMapping("/attachments/{id}/url")
+    public ResponseEntity<ApiResponse<PresignedDownloadUrlResponse>> presignUrl(
+            @AuthenticationPrincipal UserPrincipal user,
+            @PathVariable UUID id,
+            @RequestParam(name = "download", defaultValue = "false") boolean forceDownload
+    ) {
+        return noStore(attachments.presignUrl(user.getId(), id, forceDownload));
     }
 
     @PostMapping(value = "/attachments/{id}/content", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

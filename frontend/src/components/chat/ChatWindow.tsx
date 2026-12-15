@@ -14,7 +14,8 @@ import { callManager } from '../../service/chat/CallManager';
 import type { CallMediaMode } from '../../service/chat/callProtocol';
 import { chatMessageStatus } from './chatMessageStatus';
 import { PeerControls } from './PeerControls';
-import { ChatAttachmentMessage, ChatFileButton, ChatFileTransfers } from './ChatFiles';
+import { ChatAttachmentMessage, ChatFileButton, ChatFileTransfers, ChatOptimisticMediaBubbles } from './ChatFiles';
+import { chatFileService } from '../../service/chat/ChatFileService';
 import { CallMessageCard } from './CallMessageCard';
 
 interface ChatWindowProps {
@@ -314,6 +315,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ conversation, onMinimize
           );
         })}
 
+        <ChatOptimisticMediaBubbles conversationId={conversationId} />
         <div ref={messagesEndRef} />
       </div>
 
@@ -337,6 +339,19 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ conversation, onMinimize
             aria-label="Nội dung tin nhắn"
             value={inputText}
             onChange={event => setInputText(event.target.value)}
+            onPaste={event => {
+              const items = Array.from(event.clipboardData?.items ?? []);
+              const imageFiles = items
+                .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+                .map(item => item.getAsFile())
+                .filter((f): f is File => f !== null);
+              if (imageFiles.length > 0) {
+                event.preventDefault();
+                for (const img of imageFiles) {
+                  void chatFileService.send(conversationId, img);
+                }
+              }
+            }}
             placeholder={isConnected ? 'Nhập tin nhắn trao đổi…' : 'Đang offline · Tin sẽ tự gửi khi có mạng…'}
             className="w-full bg-transparent py-1 pr-9 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
           />

@@ -79,9 +79,7 @@ public class MediaJobWatchdog {
                 if (upload == null) {
                     continue;
                 }
-                String routingKey = upload.getKind() == UploadKind.VIDEO
-                        ? MediaRabbitConfiguration.VIDEO_QUEUE
-                        : MediaRabbitConfiguration.LIGHT_QUEUE;
+                String routingKey = MediaRabbitConfiguration.VIDEO_QUEUE;
                 job.setDispatchedAt(now);
                 outboxRepository.save(
                         MediaOutbox.builder()

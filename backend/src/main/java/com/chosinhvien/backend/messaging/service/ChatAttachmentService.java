@@ -1,5 +1,6 @@
 package com.chosinhvien.backend.messaging.service;
 
+import com.chosinhvien.backend.media.dto.response.PresignedDownloadUrlResponse;
 import com.chosinhvien.backend.messaging.dto.request.ChatAttachmentCreateRequest;
 import com.chosinhvien.backend.messaging.dto.response.ChatAttachmentResponse;
 import com.chosinhvien.backend.messaging.service.model.AttachmentDownload;
@@ -17,4 +18,6 @@ public interface ChatAttachmentService {
     ChatAttachmentResponse cancel(UUID account, UUID id);
 
     AttachmentDownload download(UUID account, UUID id);
+
+    PresignedDownloadUrlResponse presignUrl(UUID account, UUID id, boolean forceDownload);
 }

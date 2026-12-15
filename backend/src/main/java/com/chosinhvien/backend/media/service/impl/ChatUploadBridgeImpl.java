@@ -17,6 +17,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 
 /**
  * Triển khai cầu nối giữa MediaUpload và ChatAttachment trong cùng transaction của người gọi.
@@ -28,7 +30,6 @@ public class ChatUploadBridgeImpl implements ChatUploadBridge {
 
     private final ChatAttachmentRepository attachments;
 
-    // Đặt chỗ ChatAttachment ngay khi khởi tạo upload cho mục đích CHAT (trước khi client đẩy byte lên MinIO)
     @Transactional(propagation = Propagation.MANDATORY)
     @Override
     public void reserve(MediaUpload mediaUpload, UploadSession uploadSession, InitMediaUploadRequest request) {
@@ -39,7 +40,6 @@ public class ChatUploadBridgeImpl implements ChatUploadBridge {
             throw MediaException.conflict("ATTACHMENT_ID_ALREADY_USED");
         }
 
-        // Tạo bản ghi đặt chỗ ChatAttachment và gắn ID vào MediaUpload để đối chiếu khi gửi tin nhắn
         attachments.save(
                 ChatAttachment.builder()
                         .id(request.chatAttachmentId())
@@ -58,33 +58,34 @@ public class ChatUploadBridgeImpl implements ChatUploadBridge {
         mediaUpload.setChatAttachmentId(request.chatAttachmentId());
     }
 
-    // Chuyển ChatAttachment sang AVAILABLE sau khi worker kiểm dịch xong bản gốc và lưu vào bucket private
     @Transactional(propagation = Propagation.MANDATORY)
     @Override
-    public void ready(MediaUpload upload, MediaObject original) {
-        if (upload.getPurpose() != UploadPurpose.CHAT) {
+    public void ready(MediaUpload upload, MediaObject primary, MediaObject thumbnail) {
+        if (upload.getPurpose() != UploadPurpose.CHAT || upload.getChatAttachmentId() == null) {
             return;
         }
         ChatAttachment attachment = attachments.lock(upload.getChatAttachmentId()).orElseThrow();
-        if (!attachment.getSha256().equals(original.getSha256())
-                || attachment.getSizeBytes() != original.getFileSize()) {
-            throw MediaException.conflict("FILE_IDENTITY_MISMATCH");
-        }
 
-        // Cập nhật tọa độ object đã kiểm dịch và mở khóa trạng thái AVAILABLE
-        attachment.setObjectKey(original.getObjectKey());
+        // Cập nhật tọa độ thành phẩm sau xử lý (WebP cho ảnh, MP4 +faststart + thumbnail.webp cho video, bản copy cho file)
+        attachment.setObjectKey(primary.getObjectKey());
+        attachment.setThumbnailObjectKey(thumbnail != null ? thumbnail.getObjectKey() : null);
         attachment.setObjectVersion(null);
-        attachment.setContentType(original.getMimeType());
+        attachment.setContentType(primary.getMimeType());
+        if (primary.getFileSize() != null && primary.getFileSize() > 0) {
+            attachment.setSizeBytes(primary.getFileSize());
+        }
+        if (primary.getSha256() != null) {
+            attachment.setSha256(primary.getSha256());
+        }
         attachment.setCandidateKey(null);
         attachment.setState(ChatAttachmentState.AVAILABLE);
         attachment.setLeaseToken(null);
         attachment.setLeaseUntil(null);
 
-        // Giữ reservation 24 giờ trước khi gắn vào tin nhắn; file đã gắn tin nhắn không bị cron xóa
+        // Giữ reservation 24 giờ trước khi gắn vào tin nhắn; object trên S3 tự dọn theo tag status=temp nếu không bind
         attachment.setExpiresAt(Instant.now().plusSeconds(86400));
     }
 
-    // Đánh dấu ChatAttachment không còn khả dụng khi user hủy hoặc file bị từ chối
     @Transactional(propagation = Propagation.MANDATORY)
     @Override
     public void unavailable(MediaUpload upload, boolean cancelled) {
@@ -93,5 +94,17 @@ public class ChatUploadBridgeImpl implements ChatUploadBridge {
         }
         ChatAttachment chatAttachment = attachments.lock(upload.getChatAttachmentId()).orElseThrow();
         chatAttachment.setState(cancelled ? ChatAttachmentState.CANCELLED : ChatAttachmentState.REJECTED);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Override
+    public void markUnavailableBatch(List<UUID> chatAttachmentIds, boolean cancelled) {
+        if (chatAttachmentIds == null || chatAttachmentIds.isEmpty()) {
+            return;
+        }
+        ChatAttachmentState targetState = cancelled
+                ? ChatAttachmentState.CANCELLED
+                : ChatAttachmentState.REJECTED;
+        attachments.updateStateByIds(chatAttachmentIds, targetState);
     }
 }

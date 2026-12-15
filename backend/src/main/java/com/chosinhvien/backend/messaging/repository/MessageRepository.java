@@ -17,6 +17,9 @@ import org.springframework.stereotype.Repository;
 public interface MessageRepository extends JpaRepository<Message, UUID>, MessageBatchRepository {
     boolean existsByAttachmentId(UUID attachmentId);
 
+    @Query("SELECT m.attachmentId FROM Message m WHERE m.attachmentId IN :attachmentIds")
+    List<UUID> findBoundAttachmentIds(@Param("attachmentIds") Collection<UUID> attachmentIds);
+
     @Query("SELECT m.clientMessageId FROM Message m " +
            "WHERE m.conversation.id = :conversationId AND m.clientMessageId IN :clientMessageIds")
     List<UUID> findExistingClientMessageIds(

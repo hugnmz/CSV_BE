@@ -17,10 +17,11 @@ public class ChatAttachment {
     @Column(nullable = false, length = 100) private String declaredType;
     @Column(length = 100) private String contentType;
     @Column(nullable = false) private long sizeBytes;
-    @Column(nullable = false, length = 64) private String sha256;
+    @Column(length = 64) private String sha256;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 24)
     private ChatAttachmentState state;
     @Column(length = 200) private String objectKey;
+    @Column(length = 500) private String thumbnailObjectKey;
     @Column(length = 200) private String objectVersion;
     @Column(length = 200) private String candidateKey;
     private UUID leaseToken;

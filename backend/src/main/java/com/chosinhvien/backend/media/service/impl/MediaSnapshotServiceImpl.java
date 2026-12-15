@@ -19,7 +19,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /**
- * Triển khai tải snapshot nguồn một lần vào đĩa tạm và xác minh toàn vẹn kích thước + SHA-256.
+ * Tải bản chụp nguồn video vào đĩa tạm (tmpfs) và xác minh kích thước (kèm SHA-256 nếu client có gửi).
  */
 @Component
 @RequiredArgsConstructor
@@ -33,28 +33,35 @@ public class MediaSnapshotServiceImpl implements MediaSnapshotService {
     public Path downloadVerified(MediaUpload upload, Path workDir) throws IOException {
         Path snapshot = workDir.resolve("source.bin");
         long maxAllowed = Math.max(upload.getSourceSize(), properties.getVideoBytes());
-        MessageDigest digest = sha256();
+        boolean verifyHash = upload.getSourceSha256() != null && !upload.getSourceSha256().isBlank();
+        MessageDigest digest = verifyHash ? sha256() : null;
         long total = 0L;
 
         try (InputStream in = storage.read(
                 upload.getSourceBucket(), upload.getSourceKey(), upload.getSourceVersion());
              OutputStream out = Files.newOutputStream(snapshot)) {
-            byte[] buffer = new byte[16 * 1024];
+            byte[] buffer = new byte[32 * 1024];
             int read;
             while ((read = in.read(buffer)) != -1) {
                 total += read;
                 if (total > maxAllowed || total > upload.getSourceSize()) {
                     throw MediaException.rejected("SOURCE_CHANGED");
                 }
-                digest.update(buffer, 0, read);
+                if (digest != null) {
+                    digest.update(buffer, 0, read);
+                }
                 out.write(buffer, 0, read);
             }
         }
 
-        // Xác minh kích thước và SHA-256 khớp tuyệt đối với metadata đã giữ chỗ
-        String actualSha256 = HexFormat.of().formatHex(digest.digest());
-        if (total != upload.getSourceSize() || !actualSha256.equalsIgnoreCase(upload.getSourceSha256())) {
+        if (total != upload.getSourceSize()) {
             throw MediaException.rejected("SOURCE_CHANGED");
+        }
+        if (digest != null) {
+            String actualSha256 = HexFormat.of().formatHex(digest.digest());
+            if (!actualSha256.equalsIgnoreCase(upload.getSourceSha256())) {
+                throw MediaException.rejected("SOURCE_CHANGED");
+            }
         }
         return snapshot;
     }

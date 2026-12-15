@@ -2,9 +2,7 @@ package com.chosinhvien.backend.media.service.impl;
 
 import com.chosinhvien.backend.common.exception.ErrorCode;
 import com.chosinhvien.backend.media.common.ObjectRole;
-import com.chosinhvien.backend.media.common.UploadKind;
 import com.chosinhvien.backend.media.common.UploadPurpose;
-import com.chosinhvien.backend.media.common.VirusScanVerdict;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
 import com.chosinhvien.backend.media.dto.response.RenderedArtifact;
 import com.chosinhvien.backend.media.entity.MediaUpload;
@@ -27,15 +25,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 /**
- * Triển khai orchestrator xử lý MediaJob trên worker, áp dụng Open/Closed Principle:
- * ủy quyền sinh thành phẩm qua danh sách chiến lược List<MediaRenditionProcessor> thay vì hard-code từng loại.
+ * Orchestrator xử lý bất đồng bộ chuyên biệt cho VIDEO trên queue media.video:
+ * - Không qua ClamAV / Tika (ffprobe + ffmpeg tự xác thực & đóng gói lại MP4 +faststart sạch).
+ * - Không lưu thừa bản ORIGINAL cho video Chat (chỉ giữ display.mp4 + thumbnail.webp kèm tag status=temp).
  */
 @Service
 @Slf4j
@@ -44,29 +41,21 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
 
     private final MediaJobLeaseService leaseService;
     private final MediaSnapshotService snapshotService;
-    private final MediaMimeDetector mimeDetector;
-    private final MediaFilePolicy filePolicy;
-    private final MediaVirusScanner virusScanner;
     private final List<MediaRenditionProcessor> renditionProcessors;
     private final UploadObjectStorage storage;
     private final MediaUploadProperties properties;
     private final ScheduledExecutorService timers;
+    private final ExecutorService virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     public MediaJobProcessorImpl(
             MediaJobLeaseService leaseService,
             MediaSnapshotService snapshotService,
-            MediaMimeDetector mimeDetector,
-            MediaFilePolicy filePolicy,
-            MediaVirusScanner virusScanner,
             List<MediaRenditionProcessor> renditionProcessors,
             UploadObjectStorage storage,
             MediaUploadProperties properties,
             @Qualifier("mediaTimers") ScheduledExecutorService timers) {
         this.leaseService = leaseService;
         this.snapshotService = snapshotService;
-        this.mimeDetector = mimeDetector;
-        this.filePolicy = filePolicy;
-        this.virusScanner = virusScanner;
         this.renditionProcessors = renditionProcessors;
         this.storage = storage;
         this.properties = properties;
@@ -85,7 +74,6 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
         UUID leaseToken = claimed.leaseToken();
         AtomicBoolean leaseAlive = new AtomicBoolean(true);
 
-        // Bật tác vụ nền gia hạn lease mỗi 15 giây trên pool riêng để video dài không bị mất lease
         ScheduledFuture<?> heartbeat = timers.scheduleAtFixedRate(() -> {
             try {
                 if (!leaseService.renewLease(jobId, leaseToken)) {
@@ -99,49 +87,34 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
         Path workDir = null;
         try {
             Files.createDirectories(properties.getTemporaryDirectory());
-            workDir = Files.createTempDirectory(properties.getTemporaryDirectory(), "media-job-");
+            workDir = Files.createTempDirectory(properties.getTemporaryDirectory(), "media-vid-");
 
-            // Bước 1: Tải bản chụp bất biến và xác minh kích thước + SHA-256
+            // Bước 1: Tải video nguồn vào tmpfs và kiểm tra kích thước
             Path snapshot = snapshotService.downloadVerified(upload, workDir);
             ensureLeaseAlive(leaseAlive);
 
-            // Bước 2: Phát hiện MIME thực bằng Tika, kiểm tra chính sách và quét cấu trúc archive
-            String detectedMime = mimeDetector.detect(snapshot, upload.getFilename());
-            filePolicy.actual(upload.getDeclaredType(), detectedMime, upload.getSourceSize());
-            mimeDetector.inspectArchiveIfNeeded(snapshot, detectedMime);
+            // Bước 2: Chạy FFprobe + Smart Faststart Remux / Transcode + thumbnail.webp
+            List<RenderedArtifact> artifacts = buildArtifacts(upload, snapshot, workDir);
             ensureLeaseAlive(leaseAlive);
 
-            // Bước 3: Quét mã độc bằng ClamAV trên chính snapshot vừa kiểm tra
-            VirusScanVerdict verdict = virusScanner.scan(snapshot);
-            if (verdict == VirusScanVerdict.INFECTED) {
-                leaseService.failPermanent(jobId, leaseToken, "CONTENT_REJECTED", true);
-                return;
-            }
-            ensureLeaseAlive(leaseAlive);
-
-            // Bước 4: Sinh thành phẩm qua danh sách MediaRenditionProcessor (mở rộng không cần sửa class này)
-            List<RenderedArtifact> artifacts = buildArtifacts(upload, snapshot, detectedMime, workDir);
-            ensureLeaseAlive(leaseAlive);
-
-            // Bước 5: Ghi sổ cái MediaObject TRƯỚC khi PUT từng thành phẩm lên MinIO
+            // Bước 3: Đăng ký candidate & PUT song song display.mp4 + thumbnail.webp kèm tag status=temp
             List<PublishedObject> published = publishArtifacts(upload, leaseToken, artifacts);
             ensureLeaseAlive(leaseAlive);
 
-            // Bước 6: Commit READY nguyên tử
+            // Bước 4: Commit READY + đẩy STOMP /user/queue/media-status
             leaseService.commitReady(jobId, leaseToken, published);
-        } catch (MediaException ex) {
-            boolean policyError = ex.getErrorCode() == ErrorCode.MEDIA_REJECTED
-                    || ex.getErrorCode() == ErrorCode.MEDIA_INVALID;
-            String reason = ex.getReason() != null ? ex.getReason() : "CONTENT_REJECTED";
-            if (policyError) {
-                leaseService.failPermanent(jobId, leaseToken, reason, true);
+        } catch (CompletionException ex) {
+            if (ex.getCause() instanceof MediaException me) {
+                handleMediaException(jobId, leaseToken, me);
             } else {
-                leaseService.scheduleRetry(jobId, leaseToken, reason);
+                leaseService.scheduleRetry(jobId, leaseToken, "PROCESSING_FAILED");
             }
+        } catch (MediaException ex) {
+            handleMediaException(jobId, leaseToken, ex);
         } catch (LeaseLostException ex) {
             log.info("Dừng xử lý jobId={} vì lease đã mất hoặc upload đã bị hủy", jobId);
         } catch (Exception ex) {
-            log.warn("Lỗi kỹ thuật khi xử lý jobId={}, sẽ lên lịch retry", jobId, ex);
+            log.warn("Lỗi kỹ thuật khi xử lý video jobId={}, sẽ lên lịch retry", jobId, ex);
             leaseService.scheduleRetry(jobId, leaseToken, "PROCESSING_FAILED");
         } finally {
             heartbeat.cancel(false);
@@ -149,59 +122,63 @@ public class MediaJobProcessorImpl implements MediaJobProcessor {
         }
     }
 
-    private List<RenderedArtifact> buildArtifacts(
-            MediaUpload upload, Path snapshot, String detectedMime, Path workDir)
+    private void handleMediaException(UUID jobId, UUID leaseToken, MediaException ex) {
+        boolean policyError = ex.getErrorCode() == ErrorCode.MEDIA_REJECTED
+                || ex.getErrorCode() == ErrorCode.MEDIA_INVALID;
+        String reason = ex.getReason() != null ? ex.getReason() : "CONTENT_REJECTED";
+        if (policyError) {
+            leaseService.failPermanent(jobId, leaseToken, reason, true);
+        } else {
+            leaseService.scheduleRetry(jobId, leaseToken, reason);
+        }
+    }
+
+    private List<RenderedArtifact> buildArtifacts(MediaUpload upload, Path snapshot, Path workDir)
             throws IOException, InterruptedException {
         List<RenderedArtifact> results = new ArrayList<>();
-
-        // Chat và File tổng quát luôn giữ nguyên bản gốc đã kiểm dịch (ORIGINAL) để bảo toàn SHA-256
-        if (upload.getPurpose() == UploadPurpose.CHAT || upload.getKind() == UploadKind.FILE) {
-            results.add(new RenderedArtifact(
-                    ObjectRole.ORIGINAL,
-                    snapshot,
-                    detectedMime,
-                    upload.getSourceSize(),
-                    upload.getSourceSha256(),
-                    null,
-                    null,
-                    null));
-        }
-
-        // Gọi các bộ rendition processor phù hợp với loại media (OCP: tự động nhận processor mới qua Spring DI)
         for (MediaRenditionProcessor processor : renditionProcessors) {
             if (processor.supports(upload.getKind())) {
                 results.addAll(processor.process(snapshot, workDir));
             }
         }
-
         return results;
     }
 
     private List<PublishedObject> publishArtifacts(
             MediaUpload upload, UUID attemptToken, List<RenderedArtifact> artifacts) {
-        List<PublishedObject> published = new ArrayList<>(artifacts.size());
+        boolean isPublicListingMedia = upload.getPurpose() == UploadPurpose.LISTING;
+        String bucket = isPublicListingMedia ? properties.getPublicBucket() : properties.getPrivateBucket();
 
+        record Candidate(UUID objectId, String key, RenderedArtifact artifact) {}
+        List<Candidate> candidates = new ArrayList<>(artifacts.size());
         for (RenderedArtifact artifact : artifacts) {
-            boolean isPublicListingMedia = upload.getPurpose() == UploadPurpose.LISTING
-                    && upload.getKind() != UploadKind.FILE
-                    && artifact.role() != ObjectRole.ORIGINAL;
-
-            String bucket = isPublicListingMedia
-                    ? properties.getPublicBucket()
-                    : properties.getPrivateBucket();
-            String key = buildArtifactKey(upload, attemptToken, artifact.role());
-
+            String key = buildArtifactKey(upload, attemptToken, artifact);
             UUID objectId = leaseService.registerCandidate(
                     upload.getId(), bucket, key, artifact.role(), attemptToken, artifact);
-            storage.write(bucket, key, artifact.file(), artifact.mimeType(), isPublicListingMedia);
-            published.add(new PublishedObject(objectId, artifact.role(), bucket, key, artifact));
+            candidates.add(new Candidate(objectId, key, artifact));
         }
-        return published;
+
+        // PUT song song display.mp4 và thumbnail.webp kèm tag status=temp để S3 Lifecycle tự dọn nếu không bind
+        List<CompletableFuture<PublishedObject>> futures = candidates.stream()
+                .map(c -> CompletableFuture.supplyAsync(() -> {
+                    storage.writeWithTags(
+                            bucket,
+                            c.key(),
+                            c.artifact().file(),
+                            c.artifact().mimeType(),
+                            isPublicListingMedia,
+                            UploadObjectStorage.TEMP_OBJECT_TAGS);
+                    return new PublishedObject(c.objectId(), c.artifact().role(), bucket, c.key(), c.artifact());
+                }, virtualExecutor))
+                .toList();
+
+        return futures.stream().map(CompletableFuture::join).toList();
     }
 
-    private String buildArtifactKey(MediaUpload upload, UUID attemptToken, ObjectRole role) {
+    private String buildArtifactKey(MediaUpload upload, UUID attemptToken, RenderedArtifact artifact) {
         String prefix = upload.getPurpose() == UploadPurpose.CHAT ? "available" : "listings";
-        return prefix + "/" + upload.getId() + "/" + attemptToken + "/" + role.name().toLowerCase();
+        String ext = artifact.role() == ObjectRole.THUMBNAIL ? ".webp" : ".mp4";
+        return prefix + "/" + upload.getId() + "/" + attemptToken + "/" + artifact.role().name().toLowerCase() + ext;
     }
 
     private void ensureLeaseAlive(AtomicBoolean leaseAlive) {

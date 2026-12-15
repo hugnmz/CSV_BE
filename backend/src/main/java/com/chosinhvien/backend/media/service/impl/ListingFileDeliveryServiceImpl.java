@@ -7,7 +7,9 @@ import com.chosinhvien.backend.listing.repository.MarketPostRepository;
 import com.chosinhvien.backend.media.common.ObjectRole;
 import com.chosinhvien.backend.media.common.UploadKind;
 import com.chosinhvien.backend.media.common.UploadStatus;
+import com.chosinhvien.backend.media.config.MediaUploadProperties;
 import com.chosinhvien.backend.media.dto.response.DownloadResponse;
+import com.chosinhvien.backend.media.dto.response.PresignedDownloadUrlResponse;
 import com.chosinhvien.backend.media.dto.response.ReferenceResponse;
 import com.chosinhvien.backend.media.entity.MediaObject;
 import com.chosinhvien.backend.media.entity.MediaUpload;
@@ -35,6 +37,7 @@ public class ListingFileDeliveryServiceImpl implements ListingFileDeliveryServic
     private final MediaUploadRepository mediaUploadRepository;
     private final MediaObjectRepository mediaObjectRepository;
     private final UploadObjectStorage uploadObjectStorage;
+    private final MediaUploadProperties properties;
 
     // Kiểm tra bài đăng còn được phép truy cập và xác định tọa độ object gốc đã kiểm dịch
     @Transactional(readOnly = true)
@@ -77,5 +80,18 @@ public class ListingFileDeliveryServiceImpl implements ListingFileDeliveryServic
                 referenceResponse.filename(),
                 referenceResponse.size(),
                 uploadObjectStorage.read(referenceResponse.bucket(), referenceResponse.key(), null));
+    }
+
+    @Override
+    public PresignedDownloadUrlResponse presignDownload(ReferenceResponse ref) {
+        java.time.Duration ttl = properties.getPresignedGetTtl();
+        String url = uploadObjectStorage.presignGetUrl(
+                ref.bucket(), ref.key(), ttl, ref.filename(), "application/octet-stream");
+        return new PresignedDownloadUrlResponse(
+                url,
+                null,
+                ref.filename(),
+                "application/octet-stream",
+                java.time.Instant.now().plus(ttl));
     }
 }

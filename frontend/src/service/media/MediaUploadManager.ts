@@ -3,24 +3,29 @@ import {
   formatMediaError,
   MAX_LISTING_MEDIA_COUNT,
   validateMediaFile,
+  type InitMediaUploadRequest,
   type MediaUploadItem,
+  type MediaUploadStatusResponse,
+  type UploadCredentialsResponse,
   type UploadPurpose,
 } from '../../types/media.types';
-import { computeFileSha256, optimizeListingImage } from './mediaCrypto';
+import { optimizeListingImage } from './mediaCrypto';
 import { directUploadClient } from './DirectUploadClient';
+import { mediaStatusBus } from './mediaStatusBus';
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
-const POLL_INTERVAL_MS = 1_500;
-const LIGHT_POLL_TIMEOUT_MS = 3 * 60_000;
+const FALLBACK_VIDEO_POLL_MS = 5_000;
 const VIDEO_POLL_TIMEOUT_MS = 15 * 60_000;
+const MAX_CONCURRENT_UPLOADS = 4;
 
 type Listener = (items: MediaUploadItem[]) => void;
 
 /**
- * Bộ quản lý phiên upload gắn với vòng đời 1 form soạn thảo (bài đăng hoặc chat).
- * - Tự tạo UploadSession, duy trì heartbeat mỗi 60s.
- * - Quản lý tối đa 15 tệp cho bài đăng, thu hồi ObjectURL, hỗ trợ retry lũy đẳng và sắp xếp thứ tự.
- * - Khi đóng form mà chưa đăng thành công: hủy toàn bộ request đang chạy và đóng session trên server.
+ * Bộ quản lý phiên upload gắn với vòng đời 1 form soạn thảo (bài đăng, avatar hoặc chat):
+ * - Không tính SHA-256 trên trình duyệt (đối soát bằng size + ETag trên S3/MinIO).
+ * - Batch init-uploads + nhúng sẵn POST Policy credentials (1 HTTP call cho tối đa 15 tệp).
+ * - Giới hạn tối đa 4 tệp tải song song để trình duyệt luôn mượt.
+ * - IMAGE & FILE hoàn tất READY ngay trong lệnh confirm (0 polling); VIDEO nhận trạng thái qua STOMP (fallback poll 5s).
  */
 export class MediaUploadManager {
   private readonly purpose: UploadPurpose;
@@ -31,8 +36,13 @@ export class MediaUploadManager {
   private sessionId: string | null = null;
   private sessionPromise: Promise<string> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private visibilityHandler: (() => void) | null = null;
   private disposed = false;
   private items: MediaUploadItem[] = [];
+
+  // Hàng đợi giới hạn tối đa MAX_CONCURRENT_UPLOADS lượt truyền lên S3 song song
+  private activeUploads = 0;
+  private readonly uploadQueue: Array<() => void> = [];
 
   constructor(purpose: UploadPurpose, conversationId?: string) {
     this.purpose = purpose;
@@ -49,11 +59,11 @@ export class MediaUploadManager {
     return this.items;
   }
 
-  // Thêm danh sách tệp mới; trả về danh sách thông báo lỗi sơ bộ (nếu có tệp vượt giới hạn hoặc sai định dạng)
   addFiles(files: FileList | File[]): string[] {
     if (this.disposed) return [];
     const errors: string[] = [];
     const list = Array.from(files);
+    const addedIds: string[] = [];
 
     for (const file of list) {
       if (this.purpose === 'LISTING' && this.items.length >= MAX_LISTING_MEDIA_COUNT) {
@@ -91,22 +101,24 @@ export class MediaUploadManager {
       };
 
       this.items = [...this.items, item];
+      addedIds.push(localId);
+    }
+
+    if (addedIds.length > 0) {
       this.emit();
-      void this.runUpload(localId);
+      void this.runBatchUpload(addedIds);
     }
 
     return errors;
   }
 
-  // Thử lại lượt upload bị lỗi mạng (giữ nguyên requestId/uploadId để server xử lý lũy đẳng và resume part)
   retryItem(localId: string): void {
     const item = this.items.find((x) => x.localId === localId);
     if (!item || !item.retryable || this.disposed) return;
     this.patchItem(localId, { stage: 'PREPARING', errorMessage: null, retryable: false });
-    void this.runUpload(localId);
+    void this.runSingleUpload(localId, null);
   }
 
-  // Xóa 1 tệp khỏi danh sách: ngắt request đang truyền, thu hồi ObjectURL và báo cancel lên server
   removeItem(localId: string): void {
     const target = this.items.find((x) => x.localId === localId);
     if (!target) return;
@@ -126,7 +138,6 @@ export class MediaUploadManager {
     }
   }
 
-  // Đổi thứ tự tệp bằng nút bấm (đảm bảo WCAG 2.2 AA không phụ thuộc duy nhất thao tác kéo thả)
   moveItem(localId: string, direction: 'up' | 'down'): void {
     const idx = this.items.findIndex((x) => x.localId === localId);
     if (idx < 0) return;
@@ -140,7 +151,6 @@ export class MediaUploadManager {
     this.emit();
   }
 
-  // Giải phóng tài nguyên khi đóng form: nếu chưa đăng bài thành công thì hủy toàn bộ session chưa binding
   dispose(submittedSuccessfully: boolean): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -149,11 +159,16 @@ export class MediaUploadManager {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
 
     for (const controller of this.controllers.values()) {
       controller.abort();
     }
     this.controllers.clear();
+    this.uploadQueue.length = 0;
 
     for (const item of this.items) {
       if (item.previewUrl) {
@@ -167,6 +182,311 @@ export class MediaUploadManager {
       const sid = this.sessionId;
       void mediaUploadApi.cancelSession(sid).catch(() => undefined);
     }
+  }
+
+  private async runBatchUpload(localIds: string[]): Promise<void> {
+    const batchController = new AbortController();
+    for (const id of localIds) {
+      this.controllers.set(id, batchController);
+    }
+
+    try {
+      // 1. Tiền nén nhẹ các ảnh quá lớn (> 1920px hoặc > 1.5 MiB) tuần tự nhẹ trên OffscreenCanvas
+      const preparedIds: string[] = [];
+      for (const localId of localIds) {
+        if (this.disposed) return;
+        const current = this.findItem(localId);
+        if (!current) continue;
+
+        if (current.kind === 'IMAGE' && !current.uploadId) {
+          const optimized = await optimizeListingImage(current.file);
+          this.patchItem(localId, {
+            file: optimized,
+            filename: optimized.name,
+            mimeType: optimized.type || current.mimeType,
+            fileSize: optimized.size,
+          });
+        }
+        preparedIds.push(localId);
+      }
+
+      if (preparedIds.length === 0 || this.disposed) return;
+
+      // 2. Tạo/lấy session và gọi 1 API batch init-uploads trả về luôn POST credentials
+      const sessionId = await this.ensureSession(batchController.signal);
+      const payloads: InitMediaUploadRequest[] = [];
+      const activeIds: string[] = [];
+      for (const localId of preparedIds) {
+        const item = this.findItem(localId);
+        if (!item) continue;
+        activeIds.push(localId);
+        payloads.push({
+          sessionId,
+          requestId: item.requestId,
+          filename: item.filename,
+          mimeType: item.mimeType,
+          fileSize: item.fileSize,
+          chatAttachmentId: item.chatAttachmentId,
+        });
+      }
+
+      if (payloads.length === 0 || this.disposed) return;
+
+      const initResults = payloads.length === 1
+        ? [await mediaUploadApi.initUpload(payloads[0], batchController.signal)]
+        : await mediaUploadApi.initUploadsBatch(payloads, batchController.signal);
+
+      // 3. Đưa từng tệp vào hàng đợi tải lên giới hạn 4 tệp song song
+      for (let i = 0; i < activeIds.length; i++) {
+        const localId = activeIds[i];
+        const initRes = initResults[i];
+        if (!initRes) continue;
+        void this.runSingleUpload(localId, initRes);
+      }
+    } catch (err: unknown) {
+      if (batchController.signal.aborted || this.disposed) return;
+      for (const localId of localIds) {
+        if (this.findItem(localId)?.stage === 'PREPARING') {
+          this.applyError(localId, err);
+        }
+      }
+    }
+  }
+
+  private async runSingleUpload(
+    localId: string,
+    preInit: MediaUploadStatusResponse | null,
+  ): Promise<void> {
+    const controller = new AbortController();
+    this.controllers.set(localId, controller);
+
+    try {
+      await this.acquireSlot(controller.signal);
+      try {
+        const current = this.findItem(localId);
+        if (!current || this.disposed) return;
+
+        let initRes = preInit;
+        if (!initRes) {
+          let uploadFile = current.file;
+          if (current.kind === 'IMAGE' && !current.uploadId) {
+            uploadFile = await optimizeListingImage(current.file);
+            this.patchItem(localId, {
+              file: uploadFile,
+              filename: uploadFile.name,
+              mimeType: uploadFile.type || current.mimeType,
+              fileSize: uploadFile.size,
+            });
+          }
+          const sessionId = await this.ensureSession(controller.signal);
+          const latest = this.findItem(localId);
+          if (!latest) return;
+          initRes = await mediaUploadApi.initUpload(
+            {
+              sessionId,
+              requestId: latest.requestId,
+              filename: latest.filename,
+              mimeType: latest.mimeType,
+              fileSize: latest.fileSize,
+              chatAttachmentId: latest.chatAttachmentId,
+            },
+            controller.signal,
+          );
+        }
+
+        this.patchItem(localId, {
+          uploadId: initRes.uploadId,
+          mediaAssetId: initRes.mediaAssetId,
+          chatAttachmentId: initRes.chatAttachmentId,
+        });
+
+        if (initRes.status === 'READY') {
+          this.patchItem(localId, { stage: 'READY', progress: 1 });
+          return;
+        }
+
+        let confirmRes: MediaUploadStatusResponse | null = null;
+        if (initRes.status === 'PENDING_UPLOAD') {
+          const uploadFile = this.findItem(localId)?.file;
+          if (!uploadFile) return;
+
+          const credentials: UploadCredentialsResponse =
+            initRes.credentials ?? (await mediaUploadApi.getCredentials(initRes.uploadId, controller.signal));
+
+          this.patchItem(localId, { stage: 'UPLOADING', progress: 0 });
+          await directUploadClient.upload(uploadFile, initRes.uploadId, credentials, controller.signal, (fraction) => {
+            this.patchItem(localId, { progress: fraction });
+          });
+
+          // Confirm: IMAGE & FILE xử lý đồng bộ trả về READY ngay; tự retry nhẹ nếu 503 Semaphore bận
+          this.patchItem(localId, { stage: 'CONFIRMING', progress: 1 });
+          confirmRes = await this.confirmWithRetry(initRes.uploadId, controller.signal);
+        }
+
+        if (confirmRes?.status === 'READY') {
+          this.patchItem(localId, {
+            stage: 'READY',
+            mediaAssetId: confirmRes.mediaAssetId,
+            chatAttachmentId: confirmRes.chatAttachmentId,
+            errorMessage: null,
+            retryable: false,
+          });
+          return;
+        }
+
+        // Chỉ VIDEO mới vào trạng thái PROCESSING: nhận qua STOMP /user/queue/media-status + fallback poll 5s
+        this.patchItem(localId, { stage: 'PROCESSING', progress: 1 });
+        await this.waitForVideoReady(localId, initRes.uploadId, controller.signal);
+      } finally {
+        this.releaseSlot();
+      }
+    } catch (err: unknown) {
+      if (controller.signal.aborted || this.disposed) return;
+      this.applyError(localId, err);
+    } finally {
+      if (this.controllers.get(localId) === controller) {
+        this.controllers.delete(localId);
+      }
+    }
+  }
+
+  private async confirmWithRetry(uploadId: string, signal: AbortSignal): Promise<MediaUploadStatusResponse> {
+    const backoffMs = [500, 1200];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await mediaUploadApi.confirmUpload(uploadId, signal);
+      } catch (err: unknown) {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 503 && attempt < backoffMs.length && !signal.aborted) {
+          await pause(backoffMs[attempt], signal);
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  private async waitForVideoReady(localId: string, uploadId: string, signal: AbortSignal): Promise<void> {
+    const deadline = Date.now() + VIDEO_POLL_TIMEOUT_MS;
+    let resolvedEvent: { status: string; mediaAssetId: string | null; chatAttachmentId: string | null; errorCode: string | null } | null = null;
+    let wakeUp: (() => void) | null = null;
+
+    const unsubscribe = mediaStatusBus.subscribe(uploadId, (event) => {
+      resolvedEvent = event;
+      wakeUp?.();
+    });
+
+    try {
+      while (!signal.aborted && !this.disposed) {
+        const current = resolvedEvent ?? (await mediaUploadApi.getStatus(uploadId, signal));
+        if (current.status === 'READY') {
+          this.patchItem(localId, {
+            stage: 'READY',
+            mediaAssetId: current.mediaAssetId,
+            chatAttachmentId: current.chatAttachmentId,
+            errorMessage: null,
+            retryable: false,
+          });
+          return;
+        }
+        if (current.status === 'REJECTED') {
+          this.patchItem(localId, {
+            stage: 'REJECTED',
+            errorMessage: formatMediaError(current.errorCode),
+            retryable: false,
+          });
+          return;
+        }
+        if (current.status === 'FAILED' || current.status === 'CANCELLED' || current.status === 'EXPIRED') {
+          this.patchItem(localId, {
+            stage: current.status === 'CANCELLED' ? 'CANCELLED' : 'FAILED',
+            errorMessage: formatMediaError(current.errorCode),
+            retryable: current.status === 'FAILED',
+          });
+          return;
+        }
+        if (Date.now() > deadline) {
+          this.patchItem(localId, {
+            stage: 'FAILED',
+            errorMessage: 'Quá thời gian chờ xử lý video. Vui lòng thử lại.',
+            retryable: true,
+          });
+          return;
+        }
+
+        // Chờ STOMP push hoặc fallback poll sau 5 giây
+        await new Promise<void>((resolve, reject) => {
+          if (signal.aborted) {
+            reject(new DOMException('Aborted', 'AbortError'));
+            return;
+          }
+          const done = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+            wakeUp = null;
+            resolve();
+          };
+          const onAbort = () => {
+            clearTimeout(timer);
+            wakeUp = null;
+            reject(new DOMException('Aborted', 'AbortError'));
+          };
+          wakeUp = done;
+          const timer = setTimeout(done, FALLBACK_VIDEO_POLL_MS);
+          signal.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+    } finally {
+      unsubscribe();
+    }
+  }
+
+  private acquireSlot(signal: AbortSignal): Promise<void> {
+    if (this.activeUploads < MAX_CONCURRENT_UPLOADS) {
+      this.activeUploads++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      const grant = () => {
+        signal.removeEventListener('abort', onAbort);
+        this.activeUploads++;
+        resolve();
+      };
+      const onAbort = () => {
+        const idx = this.uploadQueue.indexOf(grant);
+        if (idx >= 0) this.uploadQueue.splice(idx, 1);
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.uploadQueue.push(grant);
+    });
+  }
+
+  private releaseSlot(): void {
+    this.activeUploads = Math.max(0, this.activeUploads - 1);
+    const next = this.uploadQueue.shift();
+    if (next) next();
+  }
+
+  private applyError(localId: string, err: unknown): void {
+    const reason = extractServerReason(err);
+    const isPolicyReject = reason === 'ACTIVE_CONTENT_NOT_ALLOWED'
+      || reason === 'UNSUPPORTED_FILE_TYPE'
+      || reason === 'FILE_TOO_LARGE'
+      || reason === 'CONTENT_REJECTED'
+      || reason === 'IMAGE_PIXELS_EXCEEDED'
+      || reason === 'CORRUPT_IMAGE'
+      || reason === 'MIME_MISMATCH';
+
+    this.patchItem(localId, {
+      stage: isPolicyReject ? 'REJECTED' : 'FAILED',
+      errorMessage: reason ? formatMediaError(reason) : 'Mất kết nối khi tải lên. Nhấn Thử lại để tiếp tục.',
+      retryable: !isPolicyReject,
+    });
   }
 
   private async ensureSession(signal: AbortSignal): Promise<string> {
@@ -191,137 +511,18 @@ export class MediaUploadManager {
 
   private startHeartbeat(sessionId: string): void {
     if (this.heartbeatTimer || this.disposed) return;
-    this.heartbeatTimer = setInterval(() => {
+    const sendHeartbeat = () => {
       if (this.disposed) return;
       void mediaUploadApi.heartbeatSession(sessionId).catch(() => undefined);
-    }, HEARTBEAT_INTERVAL_MS);
-  }
-
-  private async runUpload(localId: string): Promise<void> {
-    const controller = new AbortController();
-    this.controllers.set(localId, controller);
-
-    try {
-      const current = this.findItem(localId);
-      if (!current) return;
-
-      // Bước 1: Tiền xử lý (nén/resize ảnh bài đăng) và tính SHA-256 theo chunk trên đúng tệp sẽ upload
-      let uploadFile = current.file;
-      if (this.purpose === 'LISTING' && current.kind === 'IMAGE' && !current.uploadId) {
-        uploadFile = await optimizeListingImage(current.file);
-        this.patchItem(localId, {
-          file: uploadFile,
-          filename: uploadFile.name,
-          mimeType: uploadFile.type || current.mimeType,
-          fileSize: uploadFile.size,
-        });
-      }
-
-      const sha256 = await computeFileSha256(uploadFile, controller.signal);
-      if (controller.signal.aborted || this.disposed) return;
-
-      // Bước 2: Đảm bảo có UploadSession và gọi init-upload (lũy đẳng theo requestId)
-      const sessionId = await this.ensureSession(controller.signal);
-      const latest = this.findItem(localId);
-      if (!latest) return;
-
-      const initRes = await mediaUploadApi.initUpload(
-        {
-          sessionId,
-          requestId: latest.requestId,
-          filename: latest.filename,
-          mimeType: latest.mimeType,
-          fileSize: latest.fileSize,
-          sourceSha256: sha256,
-          chatAttachmentId: latest.chatAttachmentId,
-        },
-        controller.signal,
-      );
-
-      this.patchItem(localId, {
-        uploadId: initRes.uploadId,
-        mediaAssetId: initRes.mediaAssetId,
-        chatAttachmentId: initRes.chatAttachmentId,
-      });
-
-      // Nếu retry gặp bản ghi đã PROCESSING hoặc READY rồi thì chuyển thẳng sang theo dõi trạng thái
-      if (initRes.status === 'READY') {
-        this.patchItem(localId, { stage: 'READY', progress: 1 });
-        return;
-      }
-
-      if (initRes.status === 'PENDING_UPLOAD') {
-        // Bước 3: Xin POST Policy hoặc thông số multipart và tải thẳng lên MinIO
-        const credentials = await mediaUploadApi.getCredentials(initRes.uploadId, controller.signal);
-        this.patchItem(localId, { stage: 'UPLOADING', progress: 0 });
-
-        await directUploadClient.upload(uploadFile, initRes.uploadId, credentials, controller.signal, (fraction) => {
-          this.patchItem(localId, { progress: fraction });
-        });
-
-        // Bước 4: Gọi confirm (202 Accepted) để backend tạo job + outbox
-        this.patchItem(localId, { stage: 'CONFIRMING', progress: 1 });
-        await mediaUploadApi.confirmUpload(initRes.uploadId, controller.signal);
-      }
-
-      // Bước 5: Chờ worker kiểm dịch & chuyển mã hoàn tất (READY)
-      this.patchItem(localId, { stage: 'PROCESSING', progress: 1 });
-      const timeoutMs = latest.kind === 'VIDEO' ? VIDEO_POLL_TIMEOUT_MS : LIGHT_POLL_TIMEOUT_MS;
-      const deadline = Date.now() + timeoutMs;
-
-      while (!controller.signal.aborted && !this.disposed) {
-        const statusRes = await mediaUploadApi.getStatus(initRes.uploadId, controller.signal);
-        if (statusRes.status === 'READY') {
-          this.patchItem(localId, {
-            stage: 'READY',
-            mediaAssetId: statusRes.mediaAssetId,
-            chatAttachmentId: statusRes.chatAttachmentId,
-            errorMessage: null,
-            retryable: false,
-          });
-          return;
+    };
+    this.heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+    if (typeof document !== 'undefined' && !this.visibilityHandler) {
+      this.visibilityHandler = () => {
+        if (document.visibilityState === 'visible') {
+          sendHeartbeat();
         }
-        if (statusRes.status === 'REJECTED') {
-          this.patchItem(localId, {
-            stage: 'REJECTED',
-            errorMessage: formatMediaError(statusRes.errorCode),
-            retryable: false,
-          });
-          return;
-        }
-        if (statusRes.status === 'FAILED' || statusRes.status === 'CANCELLED' || statusRes.status === 'EXPIRED') {
-          this.patchItem(localId, {
-            stage: statusRes.status === 'CANCELLED' ? 'CANCELLED' : 'FAILED',
-            errorMessage: formatMediaError(statusRes.errorCode),
-            retryable: statusRes.status === 'FAILED',
-          });
-          return;
-        }
-        if (Date.now() > deadline) {
-          this.patchItem(localId, {
-            stage: 'FAILED',
-            errorMessage: 'Quá thời gian chờ xử lý tệp. Vui lòng thử lại.',
-            retryable: true,
-          });
-          return;
-        }
-        await pause(POLL_INTERVAL_MS, controller.signal);
-      }
-    } catch (err: unknown) {
-      if (controller.signal.aborted || this.disposed) return;
-      const reason = extractServerReason(err);
-      const isPolicyReject = reason === 'ACTIVE_CONTENT_NOT_ALLOWED'
-        || reason === 'UNSUPPORTED_FILE_TYPE'
-        || reason === 'FILE_TOO_LARGE'
-        || reason === 'CONTENT_REJECTED';
-
-      this.patchItem(localId, {
-        stage: isPolicyReject ? 'REJECTED' : 'FAILED',
-        errorMessage: reason ? formatMediaError(reason) : 'Mất kết nối khi tải lên. Nhấn Thử lại để tiếp tục.',
-        retryable: !isPolicyReject,
-      });
-    } finally {
-      this.controllers.delete(localId);
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
     }
   }
 

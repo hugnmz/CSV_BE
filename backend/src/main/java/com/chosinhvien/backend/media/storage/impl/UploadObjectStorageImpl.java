@@ -13,21 +13,18 @@ import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import io.minio.*;
 import io.minio.errors.ErrorResponseException;
 import io.minio.http.Method;
-import io.minio.messages.DeleteError;
-import io.minio.messages.DeleteObject;
-import io.minio.messages.Item;
-import io.minio.messages.Part;
+import io.minio.messages.*;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
-import okhttp3.Protocol;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.ContentDisposition;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.InputStream;
-import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -38,8 +35,9 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Triển khai lưu trữ MinIO cho pipeline media mới.
- * Tách riêng 2 client: internalClient (đọc/ghi/xóa nội bộ) và signerClient (chỉ ký URL/POST Policy cho host public).
+ * Triển khai lưu trữ MinIO/S3 cho pipeline media:
+ * - Bật HTTP Keep-Alive (ConnectionPool) và dùng UploadObjectArgs (file-backed) để tái sử dụng kết nối an toàn.
+ * - Hỗ trợ Object Tagging (status=temp), Range GET 8 KB, Server-Side Copy, Presigned GET URL và Lifecycle 1 ngày.
  */
 @Component
 @Slf4j
@@ -58,22 +56,16 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     public UploadObjectStorageImpl(MediaUploadProperties properties) {
         this.properties = properties;
 
-        // Không giữ idle socket (maxIdleConnections=0) + ép HTTP/1.1 + Connection: close
-        // để tránh AWS S3 đóng kết nối keep-alive trước khiến putObject (one-shot InputStream)
-        // bị EOFException / unexpected end of stream (OkHttp không thể tự retry one-shot body).
+        // Bật HTTP Keep-Alive (idle 30s) để tái sử dụng TCP/TLS với MinIO/S3, giảm latency bắt tay lặp lại
         this.httpClient = new OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
                 .callTimeout(120, TimeUnit.SECONDS)
-                .protocols(List.of(Protocol.HTTP_1_1))
-                .connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-                .addNetworkInterceptor(chain -> chain.proceed(
-                        chain.request().newBuilder().header("Connection", "close").build()))
+                .connectionPool(new ConnectionPool(10, 30, TimeUnit.SECONDS))
                 .retryOnConnectionFailure(true)
                 .build();
 
-        // Client nội bộ kết nối thẳng tới endpoint nội bộ của MinIO (dùng cho stat/read/write/delete/multipart)
         this.internalClient = MinioClient.builder()
                 .endpoint(properties.getEndpoint())
                 .credentials(properties.getAccessKey(), properties.getSecretKey())
@@ -81,7 +73,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
                 .httpClient(httpClient)
                 .build();
 
-        // Client async bọc multipart sử dụng cùng credential nội bộ
         MinioAsyncClient asyncClient = MinioAsyncClient.builder()
                 .endpoint(properties.getEndpoint())
                 .credentials(properties.getAccessKey(), properties.getSecretKey())
@@ -90,7 +81,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
                 .build();
         this.multipartClient = new MinioMultipartClient(asyncClient);
 
-        // Client ký URL dùng credential riêng (chỉ có quyền ghi quarantine) và ký đúng host public mà trình duyệt gọi
         String signerKey = StringUtils.hasText(properties.getSignerAccessKey())
                 ? properties.getSignerAccessKey()
                 : properties.getAccessKey();
@@ -112,7 +102,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     @Override
     public String initiateMultipart(MediaUpload upload) {
         try {
-            // Tạo phiên multipart trên bucket quarantine và trả về uploadId duy nhất
             CreateMultipartUploadResponse response = multipartClient
                     .createMultipart(
                             upload.getSourceBucket(),
@@ -130,7 +119,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     @Override
     public UploadCredentialsResponse credentials(MediaUpload upload, Instant expiresAt) {
         if (upload.getMode() == TransferMode.MULTIPART) {
-            // Với file > 10 MiB: trả metadata phiên multipart, client sẽ xin presigned PUT URL theo lô part
             int totalParts = (int) Math.max(1, (upload.getSourceSize() + MULTIPART_CHUNK_BYTES - 1) / MULTIPART_CHUNK_BYTES);
             return new UploadCredentialsResponse(
                     upload.getId(),
@@ -144,7 +132,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
         }
 
         try {
-            // Với file <= 10 MiB: dùng S3 POST Policy ép chặt key, Content-Type và đúng khoảng dung lượng tại storage
             ZonedDateTime expiry = ZonedDateTime.ofInstant(expiresAt, ZoneOffset.UTC);
             PostPolicy policy = new PostPolicy(upload.getSourceBucket(), expiry);
             policy.addEqualsCondition("key", upload.getSourceKey());
@@ -155,7 +142,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
             formData.put("key", upload.getSourceKey());
             formData.put("Content-Type", upload.getDeclaredType());
 
-            // Xây dựng URL gốc của bucket quarantine theo đúng publicEndpoint đã ký
             String base = properties.getPublicEndpoint().replaceAll("/+$", "");
             String postUrl = base + "/" + upload.getSourceBucket();
 
@@ -175,8 +161,7 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     }
 
     @Override
-    public List<PartUrlResponse> partUrls(
-            MediaUpload upload, List<Integer> partNumbers, Instant expiresAt) {
+    public List<PartUrlResponse> partUrls(MediaUpload upload, List<Integer> partNumbers, Instant expiresAt) {
         if (!StringUtils.hasText(upload.getMultipartId())) {
             throw MediaException.conflict("MULTIPART_NOT_INITIALIZED");
         }
@@ -184,7 +169,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
         List<PartUrlResponse> result = new ArrayList<>(partNumbers.size());
 
         try {
-            // Ký riêng từng presigned PUT URL gắn uploadId và partNumber trong query params
             for (Integer partNumber : partNumbers) {
                 Map<String, String> queryParams = Map.of(
                         "uploadId", upload.getMultipartId(),
@@ -210,7 +194,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     @Override
     public ObjectStat stat(MediaUpload upload) {
         try {
-            // Kiểm tra object đã tồn tại trên quarantine chưa và lấy size/contentType/versionId thực tế
             StatObjectResponse stat = internalClient.statObject(
                     StatObjectArgs.builder()
                             .bucket(upload.getSourceBucket())
@@ -246,7 +229,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
             if (response.result() == null || response.result().partList() == null) {
                 return List.of();
             }
-            // Ánh xạ danh sách part trả về từ MinIO sang DTO gọn nhẹ cho client đối soát
             return response.result().partList().stream()
                     .map(p -> new UploadedPart(p.partNumber(), p.partSize(), stripQuotes(p.etag())))
                     .toList();
@@ -281,7 +263,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
                             s3Parts)
                     .join();
         } catch (CompletionException ex) {
-            // Xử lý retry lũy đẳng: nếu phiên multipart đã hoàn tất ở lần gọi trước nhưng client mất response
             if (isNoSuchUpload(ex.getCause()) && stat(upload) != null) {
                 return;
             }
@@ -306,7 +287,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
                             upload.getMultipartId())
                     .join();
         } catch (CompletionException ex) {
-            // Lũy đẳng: bỏ qua nếu phiên multipart đã được hủy hoặc không còn tồn tại trên MinIO
             if (isNoSuchUpload(ex.getCause())) {
                 return;
             }
@@ -324,7 +304,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
             GetObjectArgs.Builder builder = GetObjectArgs.builder()
                     .bucket(bucket)
                     .object(key);
-            // Đọc đúng versionId đã xác nhận khi bucket có bật versioning để chống ghi đè sau confirm
             if (StringUtils.hasText(version)) {
                 builder.versionId(version);
             }
@@ -336,27 +315,148 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     }
 
     @Override
-    public void write(String bucket, String key, Path file, String contentType, boolean publicCache) {
+    public byte[] readRange(String bucket, String key, String version, long offset, long length) {
         try {
-            long size = Files.size(file);
+            GetObjectArgs.Builder builder = GetObjectArgs.builder()
+                    .bucket(bucket)
+                    .object(key)
+                    .offset(offset)
+                    .length(length);
+            if (StringUtils.hasText(version)) {
+                builder.versionId(version);
+            }
+            try (InputStream in = internalClient.getObject(builder.build())) {
+                return in.readAllBytes();
+            }
+        } catch (Exception ex) {
+            log.warn("Không thể đọc range object từ MinIO bucket={}, key={}", bucket, key, ex);
+            throw MediaException.unavailable();
+        }
+    }
+
+    @Override
+    public void write(String bucket, String key, Path file, String contentType, boolean publicCache) {
+        writeWithTags(bucket, key, file, contentType, publicCache, Map.of());
+    }
+
+    @Override
+    public void writeWithTags(
+            String bucket, String key, Path file, String contentType, boolean publicCache, Map<String, String> tags) {
+        try {
             Map<String, String> headers = new HashMap<>();
-            // Chỉ gắn cache immutable cho artifact public có key bất biến; file private luôn cấm cache
             headers.put(
                     "Cache-Control",
                     publicCache ? "public, max-age=31536000, immutable" : "no-store");
 
-            try (InputStream in = Files.newInputStream(file)) {
-                internalClient.putObject(
-                        PutObjectArgs.builder()
-                                .bucket(bucket)
-                                .object(key)
-                                .stream(in, size, -1)
-                                .contentType(contentType)
-                                .headers(headers)
-                                .build());
+            // Dùng UploadObjectArgs đọc trực tiếp từ Path để hỗ trợ retry an toàn với HTTP Keep-Alive
+            UploadObjectArgs.Builder builder = UploadObjectArgs.builder()
+                    .bucket(bucket)
+                    .object(key)
+                    .filename(file.toAbsolutePath().toString())
+                    .contentType(contentType)
+                    .headers(headers);
+            if (tags != null && !tags.isEmpty()) {
+                builder.tags(tags);
             }
+            internalClient.uploadObject(builder.build());
         } catch (Exception ex) {
-            log.warn("Không thể ghi thành phẩm lên MinIO bucket={}", bucket, ex);
+            log.warn("Không thể ghi thành phẩm lên MinIO bucket={}, key={}", bucket, key, ex);
+            throw MediaException.unavailable();
+        }
+    }
+
+    @Override
+    public void copyObjectWithTags(
+            String srcBucket,
+            String srcKey,
+            String srcVersion,
+            String dstBucket,
+            String dstKey,
+            String contentType,
+            Map<String, String> tags) {
+        try {
+            CopySource.Builder sourceBuilder = CopySource.builder()
+                    .bucket(srcBucket)
+                    .object(srcKey);
+            if (StringUtils.hasText(srcVersion)) {
+                sourceBuilder.versionId(srcVersion);
+            }
+
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", contentType);
+            headers.put("Cache-Control", "no-store");
+
+            CopyObjectArgs.Builder argsBuilder = CopyObjectArgs.builder()
+                    .bucket(dstBucket)
+                    .object(dstKey)
+                    .source(sourceBuilder.build())
+                    .headers(headers)
+                    .metadataDirective(Directive.REPLACE);
+            if (tags != null && !tags.isEmpty()) {
+                argsBuilder.taggingDirective(Directive.REPLACE).tags(tags);
+            }
+            internalClient.copyObject(argsBuilder.build());
+        } catch (Exception ex) {
+            log.warn("Không thể server-side copy object từ {}/{} sang {}/{}", srcBucket, srcKey, dstBucket, dstKey, ex);
+            throw MediaException.unavailable();
+        }
+    }
+
+    @Override
+    public void clearTags(String bucket, String key) {
+        try {
+            internalClient.deleteObjectTags(
+                    DeleteObjectTagsArgs.builder()
+                            .bucket(bucket)
+                            .object(key)
+                            .build());
+        } catch (Exception ex) {
+            log.warn("Không thể xóa tag object {}/{}", bucket, key, ex);
+        }
+    }
+
+    @Override
+    public void setTags(String bucket, String key, Map<String, String> tags) {
+        try {
+            internalClient.setObjectTags(
+                    SetObjectTagsArgs.builder()
+                            .bucket(bucket)
+                            .object(key)
+                            .tags(tags)
+                            .build());
+        } catch (Exception ex) {
+            log.warn("Không thể gắn tag {} cho object {}/{}", tags, bucket, key, ex);
+        }
+    }
+
+    @Override
+    public String presignGetUrl(
+            String bucket, String key, Duration ttl, String downloadFilename, String overrideContentType) {
+        try {
+            int expirySeconds = (int) Math.max(60, ttl.toSeconds());
+            Map<String, String> queryParams = new LinkedHashMap<>();
+            if (StringUtils.hasText(downloadFilename)) {
+                String disposition = ContentDisposition.attachment()
+                        .filename(downloadFilename, StandardCharsets.UTF_8)
+                        .build()
+                        .toString();
+                queryParams.put("response-content-disposition", disposition);
+            }
+            if (StringUtils.hasText(overrideContentType)) {
+                queryParams.put("response-content-type", overrideContentType);
+            }
+
+            GetPresignedObjectUrlArgs.Builder builder = GetPresignedObjectUrlArgs.builder()
+                    .method(Method.GET)
+                    .bucket(bucket)
+                    .object(key)
+                    .expiry(expirySeconds, TimeUnit.SECONDS);
+            if (!queryParams.isEmpty()) {
+                builder.extraQueryParams(queryParams);
+            }
+            return signerClient.getPresignedObjectUrl(builder.build());
+        } catch (Exception ex) {
+            log.warn("Không thể ký Presigned GET URL cho {}/{}", bucket, key, ex);
             throw MediaException.unavailable();
         }
     }
@@ -364,7 +464,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
     @Override
     public void deleteAllVersions(String bucket, String key) {
         try {
-            // Liệt kê mọi version của đúng objectKey (bao gồm cả noncurrent version nếu bucket bật versioning)
             List<DeleteObject> toDelete = new ArrayList<>();
             Iterable<Result<Item>> listed = internalClient.listObjects(
                     ListObjectsArgs.builder()
@@ -385,7 +484,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
                 return;
             }
 
-            // Duyệt toàn bộ Iterable<Result<DeleteError>> theo mục 8 đặc tả để không bỏ sót lỗi xóa từng object
             Iterable<Result<DeleteError>> errors = internalClient.removeObjects(
                     RemoveObjectsArgs.builder()
                             .bucket(bucket)
@@ -410,9 +508,52 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
 
     @Override
     public void ensureBuckets() {
-        // Đảm bảo bucket quarantine và private tồn tại và tuyệt đối không gắn policy public read
         ensurePrivateBucket(properties.getQuarantineBucket());
         ensurePrivateBucket(properties.getPrivateBucket());
+    }
+
+    @Override
+    public void ensureLifecycleRules() {
+        // 1. Bucket quarantine: tự động xóa mọi file nguồn và hủy multipart dở sau 1 ngày
+        applyLifecycleSafely(
+                properties.getQuarantineBucket(),
+                List.of(new LifecycleRule(
+                        Status.ENABLED,
+                        new AbortIncompleteMultipartUpload(1),
+                        new Expiration((ZonedDateTime) null, 1, null),
+                        new RuleFilter(""),
+                        "expire-quarantine-1d",
+                        new NoncurrentVersionExpiration(1),
+                        null,
+                        null)));
+
+        // 2. Bucket public & private: tự động xóa các object còn tag status=temp sau 1 ngày
+        LifecycleRule tempRule = new LifecycleRule(
+                Status.ENABLED,
+                null,
+                new Expiration((ZonedDateTime) null, 1, null),
+                new RuleFilter(new Tag("status", "temp")),
+                "expire-temp-media-1d",
+                null,
+                null,
+                null);
+        applyLifecycleSafely(properties.getPublicBucket(), List.of(tempRule));
+        applyLifecycleSafely(properties.getPrivateBucket(), List.of(tempRule));
+    }
+
+    private void applyLifecycleSafely(String bucket, List<LifecycleRule> rules) {
+        try {
+            internalClient.setBucketLifecycle(
+                    SetBucketLifecycleArgs.builder()
+                            .bucket(bucket)
+                            .config(new LifecycleConfiguration(rules))
+                            .build());
+            log.info("Đã cấu hình S3/MinIO Lifecycle 1 ngày cho bucket={}", bucket);
+        } catch (Exception ex) {
+            // Trên AWS S3 production, lifecycle có thể được quản lý bởi IaC/Console và IAM không cấp PutBucketLifecycle
+            log.warn("Bỏ qua tự động cấu hình Lifecycle cho bucket={} (vui lòng đảm bảo đã cấu hình trên S3): {}",
+                    bucket, ex.getMessage());
+        }
     }
 
     private void ensurePrivateBucket(String bucket) {
@@ -421,7 +562,6 @@ public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableB
             if (!exists) {
                 internalClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
             }
-            // Kiểm tra không có bucket policy public-read bị gắn nhầm trên bucket riêng tư
             String policy = internalClient.getBucketPolicy(GetBucketPolicyArgs.builder().bucket(bucket).build());
             if (StringUtils.hasText(policy) && policy.contains("s3:GetObject") && policy.contains("\"*\"")) {
                 throw new IllegalStateException("Bucket riêng tư " + bucket + " đang mở public read!");

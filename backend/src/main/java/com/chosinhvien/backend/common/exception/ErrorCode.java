@@ -69,6 +69,7 @@ public enum ErrorCode {
     MEDIA_CONFLICT(4002, HttpStatus.CONFLICT, "Trạng thái media đã thay đổi hoặc đã được sử dụng"),
     MEDIA_REJECTED(4003, HttpStatus.UNPROCESSABLE_ENTITY, "Tệp tin không hợp lệ hoặc vi phạm chính sách bảo mật"),
     MEDIA_UNAVAILABLE(4004, HttpStatus.SERVICE_UNAVAILABLE, "Hệ thống xử lý media tạm thời quá tải hoặc chưa sẵn sàng"),
+    MEDIA_QUOTA(4005, HttpStatus.TOO_MANY_REQUESTS, "Bạn đã chạm hạn mức tải lên tạm thời"),
     LISTING_HAS_TRANSACTIONS(2005, HttpStatus.CONFLICT, "Không thể xóa bài đăng đã có lịch sử giao dịch");
 
     private final int code;

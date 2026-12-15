@@ -2,6 +2,7 @@ import { Client, type StompConfig } from '@stomp/stompjs';
 import { refreshAccessToken } from '../../api/axiosInstance';
 import { useAuthStore } from '../../stores/authStore';
 import { peerBus } from './PeerBus';
+import { mediaStatusBus } from '../media/mediaStatusBus';
 import { useChatRuntimeStore } from '../../stores/chatRuntimeStore';
 
 function isJwtExpiringSoon(token: string, skewSeconds = 30): boolean {
@@ -44,7 +45,7 @@ interface SessionCallbacks {
 
 export class RealtimeSession {
   private readonly createClient: (config: StompConfig) => Client;
-  private readonly attachments = new Set<SignalingAttachment>([peerBus]);
+  private readonly attachments = new Set<SignalingAttachment>([peerBus, mediaStatusBus]);
   private client: Client | null = null;
   private generation = 0;
   private teardown: Promise<void> = Promise.resolve();

@@ -36,4 +36,8 @@ public final class MediaException extends BaseBusinessException {
     public static MediaException unavailable() {
         return new MediaException(ErrorCode.MEDIA_UNAVAILABLE, "STORAGE_UNAVAILABLE");
     }
+
+    public static MediaException quota(String reason) {
+        return new MediaException(ErrorCode.MEDIA_QUOTA, reason);
+    }
 }

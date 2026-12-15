@@ -9,13 +9,17 @@ import com.chosinhvien.backend.media.entity.MediaUpload;
 
 import java.io.InputStream;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Port lưu trữ đối tượng (Dependency Inversion): tầng service và worker không phụ thuộc trực tiếp vào MinIO SDK.
  */
 public interface UploadObjectStorage {
+
+    Map<String, String> TEMP_OBJECT_TAGS = Map.of("status", "temp");
 
     // Khởi tạo phiên multipart upload mới trên bucket quarantine và trả về uploadId từ S3/MinIO
     String initiateMultipart(MediaUpload upload);
@@ -41,12 +45,42 @@ public interface UploadObjectStorage {
     // Mở stream đọc object từ bucket/key/version chỉ định
     InputStream read(String bucket, String key, String version);
 
+    // Đọc một đoạn byte nhỏ (Range GET) trên RAM để kiểm tra magic bytes mà không tải cả file
+    byte[] readRange(String bucket, String key, String version, long offset, long length);
+
     // Ghi file thành phẩm đã xử lý vào bucket đích với Content-Type và Cache-Control tương ứng
     void write(String bucket, String key, Path file, String contentType, boolean publicCache);
+
+    // Ghi file thành phẩm kèm Object Tagging (mặc định status=temp cho cơ chế S3 Lifecycle 1 ngày)
+    void writeWithTags(
+            String bucket, String key, Path file, String contentType, boolean publicCache, Map<String, String> tags);
+
+    // Copy nội bộ phía S3/MinIO (0 byte chạy qua Backend) kèm thay thế tag (status=temp)
+    void copyObjectWithTags(
+            String srcBucket,
+            String srcKey,
+            String srcVersion,
+            String dstBucket,
+            String dstKey,
+            String contentType,
+            Map<String, String> tags);
+
+    // Xóa toàn bộ tag (chuyển object từ tạm thời sang lưu vĩnh viễn khi đã bind vào bài đăng/avatar/chat)
+    void clearTags(String bucket, String key);
+
+    // Gắn lại tag (ví dụ status=temp khi xóa bài/gỡ ảnh để S3 Lifecycle tự dọn sau 24h)
+    void setTags(String bucket, String key, Map<String, String> tags);
+
+    // Cấp Presigned GET URL ngắn hạn cho trình duyệt tải trực tiếp từ S3/MinIO (hỗ trợ HTTP Range & attachment)
+    String presignGetUrl(
+            String bucket, String key, Duration ttl, String downloadFilename, String overrideContentType);
 
     // Xóa toàn bộ các phiên bản (version) của object để tránh rò rỉ noncurrent version
     void deleteAllVersions(String bucket, String key);
 
     // Xác minh bucket quarantine và private tồn tại và không mở public read
     void ensureBuckets();
+
+    // Cấu hình S3/MinIO Lifecycle 1 ngày cho quarantine (xóa source + abort multipart) và tag status=temp ở bucket đích
+    void ensureLifecycleRules();
 }

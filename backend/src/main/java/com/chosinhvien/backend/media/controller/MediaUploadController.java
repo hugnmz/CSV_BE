@@ -3,6 +3,8 @@ package com.chosinhvien.backend.media.controller;
 import com.chosinhvien.backend.common.http.ApiResponse;
 import com.chosinhvien.backend.common.http.ResponseBuilder;
 import com.chosinhvien.backend.common.security.UserPrincipal;
+import com.chosinhvien.backend.media.common.UploadStatus;
+import com.chosinhvien.backend.media.dto.request.BatchInitMediaUploadRequest;
 import com.chosinhvien.backend.media.dto.request.InitMediaUploadRequest;
 import com.chosinhvien.backend.media.dto.response.MediaUploadStatusResponse;
 import com.chosinhvien.backend.media.dto.response.UploadCredentialsResponse;
@@ -16,10 +18,11 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
- * Controller chính của pipeline Direct Upload: init, cấp/gia hạn credentials, confirm (202), status và cancel.
+ * Controller chính của pipeline Direct Upload: init đơn/batch (kèm POST credentials), confirm (200 READY / 202 PROCESSING), status và cancel.
  */
 @RestController
 @RequiredArgsConstructor
@@ -31,7 +34,7 @@ public class MediaUploadController {
 
     private final MediaUploadService mediaUploadService;
 
-    // Khởi tạo upload (POST Policy <= 10 MiB hoặc Multipart > 10 MiB) kèm giữ chỗ quota nguyên tử
+    // Khởi tạo đơn lẻ kèm nhúng sẵn POST credentials
     @PostMapping("/init-upload")
     public ResponseEntity<ApiResponse<MediaUploadStatusResponse>> init(
             @AuthenticationPrincipal UserPrincipal currentUser,
@@ -39,7 +42,15 @@ public class MediaUploadController {
         return ResponseBuilder.created(mediaUploadService.init(currentUser.getId(), request));
     }
 
-    // Cấp hoặc gia hạn POST Policy / thông số phiên multipart cho upload đang PENDING_UPLOAD
+    // Khởi tạo theo lô tối đa 15 tệp trong 1 request + 1 DB transaction, trả luôn POST credentials
+    @PostMapping("/init-uploads")
+    public ResponseEntity<ApiResponse<List<MediaUploadStatusResponse>>> initBatch(
+            @AuthenticationPrincipal UserPrincipal currentUser,
+            @Valid @RequestBody BatchInitMediaUploadRequest request) {
+        return ResponseBuilder.created(mediaUploadService.initBatch(currentUser.getId(), request.items()));
+    }
+
+    // Gia hạn POST Policy / thông số phiên multipart nếu cần
     @PostMapping("/{id}/upload-credentials")
     public ResponseEntity<ApiResponse<UploadCredentialsResponse>> credentials(
             @AuthenticationPrincipal UserPrincipal currentUser,
@@ -47,15 +58,18 @@ public class MediaUploadController {
         return ResponseBuilder.ok(mediaUploadService.credentials(currentUser.getId(), id));
     }
 
-    // Xác nhận tệp đã lên MinIO quarantine, tạo job + outbox và trả về 202 Accepted ngay lập tức
+    // Xác nhận object trên quarantine: trả 200 OK (READY) ngay cho IMAGE/FILE, 202 Accepted cho VIDEO
     @PostMapping("/{id}/confirm")
     public ResponseEntity<ApiResponse<MediaUploadStatusResponse>> confirm(
             @AuthenticationPrincipal UserPrincipal currentUser,
             @PathVariable UUID id) {
-        return ResponseBuilder.accepted(mediaUploadService.confirm(currentUser.getId(), id));
+        MediaUploadStatusResponse result = mediaUploadService.confirm(currentUser.getId(), id);
+        if (result.status() == UploadStatus.READY) {
+            return ResponseBuilder.ok(result);
+        }
+        return ResponseBuilder.accepted(result);
     }
 
-    // Lấy trạng thái kiểm dịch / chuyển mã hiện tại của media
     @GetMapping("/{id}/status")
     public ResponseEntity<ApiResponse<MediaUploadStatusResponse>> status(
             @AuthenticationPrincipal UserPrincipal currentUser,
@@ -63,7 +77,6 @@ public class MediaUploadController {
         return ResponseBuilder.ok(mediaUploadService.status(currentUser.getId(), id));
     }
 
-    // Hủy media chưa binding (trả 409 nếu đã gắn bài đăng hoặc tin nhắn)
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> cancel(
             @AuthenticationPrincipal UserPrincipal currentUser,

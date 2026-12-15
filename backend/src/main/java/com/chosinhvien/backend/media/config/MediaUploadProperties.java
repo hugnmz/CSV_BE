@@ -37,8 +37,8 @@ public class MediaUploadProperties {
     private String signerSecretKey;
     private int processingBacklog = 10000;
     private String region = "us-east-1";
-    private Duration sessionTtl = Duration.ofMinutes(30);
-    private Duration credentialTtl = Duration.ofMinutes(15);
+    private Duration sessionTtl = Duration.ofMinutes(10);
+    private Duration credentialTtl = Duration.ofMinutes(10);
     private Duration leaseTtl = Duration.ofSeconds(60);
     private Duration videoTimeout = Duration.ofMinutes(15);
     private long imagePixels = 40_000_000;
@@ -47,6 +47,16 @@ public class MediaUploadProperties {
     private Path temporaryDirectory = Path.of("/tmp/media-work");
     private String ffmpeg = "/usr/bin/ffmpeg";
     private String ffprobe = "/usr/bin/ffprobe";
+    private String vipsThumbnailBin = "vipsthumbnail";
+    private String vipsHeaderBin = "vipsheader";
+    private int imageMaxConcurrency = 4;
+    private Duration imageAcquireTimeout = Duration.ofSeconds(5);
+    private Duration imageProcessTimeout = Duration.ofSeconds(10);
+    private int imageDisplayQuality = 82;
+    private int imageThumbnailQuality = 78;
+    private int imageMaxEdgePx = 16384;
+    private Duration presignedGetTtl = Duration.ofMinutes(10);
+    private boolean lifecycleAutoConfigure = true;
     private String scannerHost = "clamav";
     private int scannerPort = 3310;
     private Duration scanTimeout = Duration.ofMinutes(3);

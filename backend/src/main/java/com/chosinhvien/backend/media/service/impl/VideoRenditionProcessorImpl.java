@@ -11,6 +11,7 @@ import com.chosinhvien.backend.media.service.MediaSnapshotService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -22,11 +23,13 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Bộ xử lý video tuân thủ Open/Closed Principle (triển khai MediaRenditionProcessor cho UploadKind.VIDEO):
- * - Dùng FFprobe kiểm tra thời lượng (<= 10 phút) và độ phân giải đầu vào (<= 4K).
- * - Dùng FFmpeg xuất MP4 H.264/AAC, tối đa 1080p không upscale, faststart, bỏ metadata và sinh thumbnail.
+ * Bộ xử lý VIDEO tối ưu:
+ * - Smart Faststart Remux (-c copy -movflags +faststart) mất < 0.5s nếu đầu vào đã là H.264/AAC <= 1080p.
+ * - Transcode fallback (libx264 veryfast + aac + faststart) khi codec lạ hoặc > 1080p.
+ * - Xóa ngay file source trên tmpfs sau khi có display.mp4 để tiết kiệm RAM disk (256m), xuất thumbnail.webp.
  */
 @Component
+@Slf4j
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
 public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
@@ -45,7 +48,6 @@ public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
 
     @Override
     public List<RenderedArtifact> process(Path snapshot, Path workDir) throws IOException, InterruptedException {
-        // Bước 1: Dùng ffprobe kiểm tra cấu trúc, thời lượng và độ phân giải đầu vào
         VideoMeta meta = probe(snapshot);
         if (meta.durationMs() <= 0 || meta.durationMs() > properties.getVideoSeconds() * 1000L) {
             throw MediaException.rejected("VIDEO_DURATION_EXCEEDED");
@@ -55,34 +57,52 @@ public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
             throw MediaException.rejected("VIDEO_RESOLUTION_EXCEEDED");
         }
 
-        // Bước 2: Chuyển mã sang MP4 H.264/AAC, giới hạn tối đa 2 thread FFmpeg, không upscale quá 1080p
         Path displayPath = workDir.resolve("display.mp4");
-        runCommand(
-                List.of(
-                        properties.getFfmpeg(),
-                        "-y",
-                        "-i", snapshot.toString(),
-                        "-threads", "2",
-                        "-vf", "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-                        "-c:v", "libx264",
-                        "-preset", "veryfast",
-                        "-crf", "24",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "128k",
-                        "-movflags", "+faststart",
-                        "-map_metadata", "-1",
-                        displayPath.toString()),
-                properties.getVideoTimeout().toMillis());
+        if (meta.canRemuxDirectly()) {
+            log.debug("Smart Faststart Remux (-c copy) cho video {}x{} codec={}/{}",
+                    meta.width(), meta.height(), meta.videoCodec(), meta.audioCodec());
+            runCommand(
+                    List.of(
+                            properties.getFfmpeg(),
+                            "-y",
+                            "-i", snapshot.toString(),
+                            "-c", "copy",
+                            "-movflags", "+faststart",
+                            "-map_metadata", "-1",
+                            displayPath.toString()),
+                    Math.min(60_000L, properties.getVideoTimeout().toMillis()));
+        } else {
+            log.debug("Transcode fallback (libx264) cho video {}x{} codec={}/{}",
+                    meta.width(), meta.height(), meta.videoCodec(), meta.audioCodec());
+            runCommand(
+                    List.of(
+                            properties.getFfmpeg(),
+                            "-y",
+                            "-i", snapshot.toString(),
+                            "-threads", "2",
+                            "-vf", "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                            "-c:v", "libx264",
+                            "-preset", "veryfast",
+                            "-crf", "24",
+                            "-pix_fmt", "yuv420p",
+                            "-c:a", "aac",
+                            "-b:a", "128k",
+                            "-movflags", "+faststart",
+                            "-map_metadata", "-1",
+                            displayPath.toString()),
+                    properties.getVideoTimeout().toMillis());
+        }
 
-        // Giám sát kích thước output để không làm đầy volume đĩa tạm
+        // Xóa ngay bản nguồn trên tmpfs (256m) để tránh tràn RAM disk trước khi trích xuất thumbnail
+        Files.deleteIfExists(snapshot);
+
         long displaySize = Files.size(displayPath);
         if (displaySize <= 0 || displaySize > properties.getMaxOutputBytes()) {
             throw MediaException.rejected("VIDEO_OUTPUT_TOO_LARGE");
         }
 
-        // Bước 3: Trích xuất thumbnail JPEG (cạnh dài tối đa 400px) từ khung hình đầu video
-        Path thumbPath = workDir.resolve("thumbnail.jpg");
+        // Trích xuất thumbnail WebP (cạnh dài tối đa 400px) nhẹ hơn JPEG
+        Path thumbPath = workDir.resolve("thumbnail.webp");
         runCommand(
                 List.of(
                         properties.getFfmpeg(),
@@ -91,25 +111,26 @@ public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
                         "-i", displayPath.toString(),
                         "-frames:v", "1",
                         "-vf", "scale='min(400,iw)':'min(400,ih)':force_original_aspect_ratio=decrease",
+                        "-c:v", "libwebp",
+                        "-q:v", String.valueOf(properties.getImageThumbnailQuality()),
                         thumbPath.toString()),
                 30_000L);
 
-        // Đọc lại kích thước thành phẩm sau khi scale
-        VideoMeta outMeta = probe(displayPath);
+        VideoMeta outMeta = meta.canRemuxDirectly() ? meta : probe(displayPath);
         return List.of(
                 new RenderedArtifact(
                         ObjectRole.DISPLAY,
                         displayPath,
                         "video/mp4",
                         displaySize,
-                        snapshotService.computeSha256(displayPath),
+                        null,
                         outMeta.width(),
                         outMeta.height(),
                         outMeta.durationMs()),
                 new RenderedArtifact(
                         ObjectRole.THUMBNAIL,
                         thumbPath,
-                        "image/jpeg",
+                        "image/webp",
                         Files.size(thumbPath),
                         snapshotService.computeSha256(thumbPath),
                         null,
@@ -117,7 +138,7 @@ public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
                         null));
     }
 
-    private VideoMeta probe(Path file) throws IOException, InterruptedException {
+    VideoMeta probe(Path file) throws IOException, InterruptedException {
         String json = runCommand(
                 List.of(
                         properties.getFfprobe(),
@@ -132,14 +153,19 @@ public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
         double durationSec = root.path("format").path("duration").asDouble(0.0);
         int width = 0;
         int height = 0;
+        String videoCodec = null;
+        String audioCodec = null;
         for (JsonNode stream : root.path("streams")) {
-            if ("video".equals(stream.path("codec_type").asText())) {
+            String codecType = stream.path("codec_type").asText();
+            if ("video".equals(codecType) && videoCodec == null) {
                 width = stream.path("width").asInt(0);
                 height = stream.path("height").asInt(0);
-                break;
+                videoCodec = stream.path("codec_name").asText(null);
+            } else if ("audio".equals(codecType) && audioCodec == null) {
+                audioCodec = stream.path("codec_name").asText(null);
             }
         }
-        return new VideoMeta(width, height, Math.round(durationSec * 1000.0));
+        return new VideoMeta(width, height, Math.round(durationSec * 1000.0), videoCodec, audioCodec);
     }
 
     private String runCommand(List<String> command, long timeoutMs) throws IOException, InterruptedException {
@@ -151,7 +177,7 @@ public class VideoRenditionProcessorImpl implements MediaRenditionProcessor {
             boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
             if (!finished) {
                 process.destroyForcibly();
-                throw new IOException("Tiến trình media vượt quá thời gian cho phép");
+                throw new IOException("Tiến trình FFmpeg vượt quá thời gian cho phép");
             }
             if (process.exitValue() != 0) {
                 throw MediaException.rejected("UNSUPPORTED_VIDEO_CODEC");

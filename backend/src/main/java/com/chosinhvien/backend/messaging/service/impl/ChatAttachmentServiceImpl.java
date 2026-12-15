@@ -2,6 +2,9 @@ package com.chosinhvien.backend.messaging.service.impl;
 
 import com.chosinhvien.backend.common.exception.BaseBusinessException;
 import com.chosinhvien.backend.common.exception.ErrorCode;
+import com.chosinhvien.backend.media.config.MediaUploadProperties;
+import com.chosinhvien.backend.media.dto.response.PresignedDownloadUrlResponse;
+import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import com.chosinhvien.backend.messaging.common.ChatAttachmentState;
 import com.chosinhvien.backend.messaging.dto.request.ChatAttachmentCreateRequest;
 import com.chosinhvien.backend.messaging.dto.response.ChatAttachmentResponse;
@@ -16,9 +19,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +35,8 @@ public class ChatAttachmentServiceImpl implements ChatAttachmentService {
 
     private final ChatAttachmentStateService states;
     private final ChatAttachmentStorage storage;
+    private final ObjectProvider<UploadObjectStorage> mediaStorageProvider;
+    private final ObjectProvider<MediaUploadProperties> mediaPropertiesProvider;
     private final Semaphore uploads = new Semaphore(4);
     private final Semaphore downloads = new Semaphore(8);
 
@@ -39,7 +47,64 @@ public class ChatAttachmentServiceImpl implements ChatAttachmentService {
 
     @Override
     public ChatAttachmentResponse get(UUID account, UUID id) {
-        return ChatAttachmentResponse.from(states.view(account, id));
+        ChatAttachment attachment = states.view(account, id);
+        return enrichWithPresignedUrls(attachment);
+    }
+
+    @Override
+    public PresignedDownloadUrlResponse presignUrl(UUID account, UUID id, boolean forceDownload) {
+        ChatAttachment attachment = states.view(account, id);
+        if (attachment.getState() != ChatAttachmentState.AVAILABLE || attachment.getObjectKey() == null) {
+            throw ChatAttachmentStateService.conflict();
+        }
+        UploadObjectStorage mediaStorage = mediaStorageProvider.getIfAvailable();
+        MediaUploadProperties mediaProps = mediaPropertiesProvider.getIfAvailable();
+        if (mediaStorage == null || mediaProps == null) {
+            throw new BaseBusinessException(ErrorCode.CHAT_ATTACHMENT_UNAVAILABLE);
+        }
+        Duration ttl = mediaProps.getPresignedGetTtl();
+        String bucket = mediaProps.getPrivateBucket();
+        String ct = attachment.getContentType();
+        boolean inlineMedia = !forceDownload && isInlineMedia(ct);
+
+        String url = inlineMedia
+                ? mediaStorage.presignGetUrl(bucket, attachment.getObjectKey(), ttl, null, ct)
+                : mediaStorage.presignGetUrl(bucket, attachment.getObjectKey(), ttl, attachment.getFilename(), "application/octet-stream");
+        String thumbUrl = attachment.getThumbnailObjectKey() != null
+                ? mediaStorage.presignGetUrl(bucket, attachment.getThumbnailObjectKey(), ttl, null, "image/webp")
+                : null;
+        return new PresignedDownloadUrlResponse(
+                url,
+                thumbUrl,
+                attachment.getFilename(),
+                inlineMedia ? ct : "application/octet-stream",
+                Instant.now().plus(ttl));
+    }
+
+    private ChatAttachmentResponse enrichWithPresignedUrls(ChatAttachment attachment) {
+        if (attachment.getState() != ChatAttachmentState.AVAILABLE || attachment.getObjectKey() == null) {
+            return ChatAttachmentResponse.from(attachment);
+        }
+        UploadObjectStorage mediaStorage = mediaStorageProvider.getIfAvailable();
+        MediaUploadProperties mediaProps = mediaPropertiesProvider.getIfAvailable();
+        if (mediaStorage == null || mediaProps == null) {
+            return ChatAttachmentResponse.from(attachment);
+        }
+        String ct = attachment.getContentType();
+        if (!isInlineMedia(ct)) {
+            return ChatAttachmentResponse.from(attachment);
+        }
+        Duration ttl = mediaProps.getPresignedGetTtl();
+        String bucket = mediaProps.getPrivateBucket();
+        String mediaUrl = mediaStorage.presignGetUrl(bucket, attachment.getObjectKey(), ttl, null, ct);
+        String thumbUrl = attachment.getThumbnailObjectKey() != null
+                ? mediaStorage.presignGetUrl(bucket, attachment.getThumbnailObjectKey(), ttl, null, "image/webp")
+                : null;
+        return ChatAttachmentResponse.from(attachment, mediaUrl, thumbUrl);
+    }
+
+    private boolean isInlineMedia(String contentType) {
+        return contentType != null && (contentType.startsWith("image/") || contentType.startsWith("video/"));
     }
 
     @Override

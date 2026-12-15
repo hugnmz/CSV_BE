@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +26,14 @@ public interface MediaUploadRepository extends JpaRepository<MediaUpload, UUID> 
     Optional<MediaUpload> findByOwnerIdAndRequestId(UUID ownerId, UUID requestId);
 
     Optional<MediaUpload> findByMediaAssetId(UUID mediaAssetId);
+
+    List<MediaUpload> findByMediaAssetIdIn(Collection<UUID> mediaAssetIds);
+
+    List<MediaUpload> findByOwnerIdAndRequestIdIn(UUID ownerId, Collection<UUID> requestIds);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from MediaUpload u where u.id in :ids order by u.id asc")
+    List<MediaUpload> lockAllByIdInOrderById(@Param("ids") Collection<UUID> ids);
 
     Optional<MediaUpload> findByChatAttachmentId(UUID chatAttachmentId);
 
@@ -49,4 +58,13 @@ public interface MediaUploadRepository extends JpaRepository<MediaUpload, UUID> 
     @Query("select count(u) from MediaUpload u "
             + "where u.status in ('PENDING_UPLOAD', 'PROCESSING')")
     long countActiveBacklog();
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT u
+        FROM MediaUpload u
+        WHERE u.sessionId = :sessionId
+        ORDER BY u.id ASC
+        """)
+    List<MediaUpload> findAndLockBySessionIdOrderById(@Param("sessionId") UUID sessionId);
 }

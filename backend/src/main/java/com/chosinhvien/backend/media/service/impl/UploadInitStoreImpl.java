@@ -5,13 +5,12 @@ import com.chosinhvien.backend.media.common.*;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
 import com.chosinhvien.backend.media.dto.request.InitMediaUploadRequest;
 import com.chosinhvien.backend.media.entity.MediaAsset;
-import com.chosinhvien.backend.media.entity.MediaObject;
 import com.chosinhvien.backend.media.entity.MediaUpload;
 import com.chosinhvien.backend.media.entity.UploadSession;
 import com.chosinhvien.backend.media.exception.MediaException;
 import com.chosinhvien.backend.media.repository.MediaAssetRepository;
-import com.chosinhvien.backend.media.repository.MediaObjectRepository;
 import com.chosinhvien.backend.media.repository.MediaUploadRepository;
+import com.chosinhvien.backend.media.repository.UploadSessionRepository;
 import com.chosinhvien.backend.media.service.ChatUploadBridge;
 import com.chosinhvien.backend.media.service.MediaFilePolicy;
 import com.chosinhvien.backend.media.service.UploadAuthorization;
@@ -22,29 +21,27 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * Transaction ngắn duy nhất đảm bảo nguyên tử cho: kiểm tra quota, idempotency,
- * đặt chỗ MediaAsset/ChatAttachment và ghi sổ cái MediaObject (SOURCE).
- * Tuyệt đối không gọi MinIO hoặc RabbitMQ trong lớp này.
+ * Transaction ngắn nguyên tử cho khởi tạo đơn/theo lô (tối đa 15 tệp):
+ * - Không khóa bi quan dòng User (rate limit đã xử lý bằng RedisUploadRateLimiter ngoài DB).
+ * - Không ghi MediaObject (role=SOURCE) vì bucket media-quarantine có S3 Lifecycle 1 ngày tự dọn.
+ * - Hỗ trợ sourceSha256 tùy chọn (null) để client không phải hash file lớn trên trình duyệt.
  */
 @Service
 @ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class UploadInitStoreImpl implements UploadInitStore {
 
-    // Ngưỡng chuyển từ POST Policy đơn sang S3 Multipart Upload (10 MiB theo mục 5.2 đặc tả)
     private static final long SINGLE_POST_THRESHOLD_BYTES = 10L * 1024 * 1024;
-    private static final Duration QUARANTINE_RETENTION = Duration.ofHours(24);
 
     private final UserRepository userRepository;
     private final MediaUploadRepository uploadRepository;
+    private final UploadSessionRepository sessionRepository;
     private final MediaAssetRepository assetRepository;
-    private final MediaObjectRepository objectRepository;
     private final UploadAuthorization authorization;
     private final MediaFilePolicy filePolicy;
     private final ChatUploadBridge chatUploadBridge;
@@ -54,8 +51,8 @@ public class UploadInitStoreImpl implements UploadInitStore {
     public UploadInitStoreImpl(
             UserRepository userRepository,
             MediaUploadRepository uploadRepository,
+            UploadSessionRepository sessionRepository,
             MediaAssetRepository assetRepository,
-            MediaObjectRepository objectRepository,
             UploadAuthorization authorization,
             MediaFilePolicy filePolicy,
             ChatUploadBridge chatUploadBridge,
@@ -63,8 +60,8 @@ public class UploadInitStoreImpl implements UploadInitStore {
             @Qualifier("mediaClock") Clock clock) {
         this.userRepository = userRepository;
         this.uploadRepository = uploadRepository;
+        this.sessionRepository = sessionRepository;
         this.assetRepository = assetRepository;
-        this.objectRepository = objectRepository;
         this.authorization = authorization;
         this.filePolicy = filePolicy;
         this.chatUploadBridge = chatUploadBridge;
@@ -75,95 +72,121 @@ public class UploadInitStoreImpl implements UploadInitStore {
     @Transactional(timeout = 10)
     @Override
     public MediaUpload initialize(UUID ownerId, InitMediaUploadRequest request) {
-        // Bước 1: Kiểm tra chính sách tên tệp, MIME khai báo và giới hạn dung lượng theo loại thực
-        String safeFilename = filePolicy.filename(request.filename());
-        UploadKind kind = filePolicy.kind(request.mimeType());
-        filePolicy.validate(request.mimeType(), request.fileSize());
+        return initializeBatch(ownerId, List.of(request)).getFirst();
+    }
 
-        // Bước 2: Khóa dòng user để giữ chỗ quota nguyên tử giữa các request init đồng thời
-        userRepository.lockForChatQuota(ownerId);
-
-        // Bước 3: Kiểm tra lũy đẳng theo (ownerId, requestId) - retry mạng không tạo media mới hay trừ quota 2 lần
-        Optional<MediaUpload> existingOpt = uploadRepository.findByOwnerIdAndRequestId(ownerId, request.requestId());
-        if (existingOpt.isPresent()) {
-            MediaUpload existing = existingOpt.get();
-            if (!isSameInitRequest(existing, request, safeFilename)) {
-                throw MediaException.conflict("IDEMPOTENCY_CONFLICT");
-            }
-            return existing;
+    @Transactional(timeout = 10)
+    @Override
+    public List<MediaUpload> initializeBatch(UUID ownerId, List<InitMediaUploadRequest> requests) {
+        if (requests == null || requests.isEmpty() || requests.size() > 15) {
+            throw MediaException.invalid("INVALID_MEDIA_LIST");
         }
 
-        // Bước 4: Khóa và xác thực phiên upload còn hiệu lực (chưa đóng và chưa hết hạn heartbeat)
-        UploadSession session = authorization.session(ownerId, request.sessionId(), true);
+        // Bước 1: Kiểm tra chính sách toàn lô trên RAM trước khi đụng DB
+        List<String> safeFilenames = new ArrayList<>(requests.size());
+        List<UploadKind> kinds = new ArrayList<>(requests.size());
+        for (InitMediaUploadRequest req : requests) {
+            String safeName = filePolicy.filename(req.filename());
+            UploadKind kind = filePolicy.kind(req.mimeType());
+            filePolicy.validate(req.mimeType(), req.fileSize());
+            safeFilenames.add(safeName);
+            kinds.add(kind);
+        }
+
+        // Bước 2: Khóa toàn bộ các UploadSession liên quan trong 1 câu batch query (theo thứ tự UUID tăng dần)
+        List<UUID> sessionIds = requests.stream()
+                .map(InitMediaUploadRequest::sessionId)
+                .distinct()
+                .sorted()
+                .toList();
+        Map<UUID, UploadSession> sessionsById = sessionRepository.lockAllByIdInOrderById(sessionIds).stream()
+                .collect(Collectors.toMap(UploadSession::getId, Function.identity()));
+
         Instant now = clock.instant();
-        if (session.isClosed()) {
-            throw MediaException.conflict("UPLOAD_CANCELLED");
-        }
-        if (!now.isBefore(session.getExpiresAt())) {
-            throw MediaException.conflict("UPLOAD_EXPIRED");
-        }
-
-        // Bước 5: Khởi tạo bản ghi MediaUpload với sourceKey sinh từ UUID (không dùng tên gốc từ client)
-        TransferMode mode = request.fileSize() > SINGLE_POST_THRESHOLD_BYTES
-                ? TransferMode.MULTIPART
-                : TransferMode.POST;
-        String sourceKey = "quarantine/" + session.getId() + "/" + UUID.randomUUID();
-
-        MediaUpload upload = MediaUpload.builder()
-                .sessionId(session.getId())
-                .ownerId(ownerId)
-                .requestId(request.requestId())
-                .purpose(session.getPurpose())
-                .kind(kind)
-                .status(UploadStatus.PENDING_UPLOAD)
-                .mode(mode)
-                .filename(safeFilename)
-                .declaredType(request.mimeType())
-                .sourceSize(request.fileSize())
-                .sourceSha256(request.sourceSha256())
-                .sourceBucket(properties.getQuarantineBucket())
-                .sourceKey(sourceKey)
-                .credentialExpiresAt(now.plus(properties.getCredentialTtl()))
-                .build();
-
-        // Lưu trước để Hibernate tự sinh UUID (tránh lỗi detached entity)
-        MediaUpload saved = uploadRepository.saveAndFlush(upload);
-
-        // Bước 7: Đặt chỗ entity tương ứng theo mục đích (LISTING -> MediaAsset, CHAT -> ChatAttachment)
-        if (session.getPurpose() == UploadPurpose.LISTING) {
-            MediaAsset asset = assetRepository.save(
-                    MediaAsset.builder()
-                            .uploadedBy(userRepository.getReferenceById(ownerId))
-                            .mediaType(mapAssetType(kind))
-                            .objectKey(sourceKey)
-                            .originalName(safeFilename)
-                            .mimeType(request.mimeType())
-                            .fileSize(request.fileSize())
-                            .checksum(request.sourceSha256())
-                            .status(MediaStatus.PENDING_UPLOAD)
-                            .expiresAt(session.getExpiresAt())
-                            .build());
-            saved.setMediaAssetId(asset.getId());
-        } else {
-            chatUploadBridge.reserve(saved, session, request);
+        for (UUID sessionId : sessionIds) {
+            UploadSession session = sessionsById.get(sessionId);
+            if (session == null || !ownerId.equals(session.getOwnerId())) {
+                // Giữ đúng ngữ nghĩa 404/403 của authorization.session
+                authorization.session(ownerId, sessionId, false);
+            }
+            if (session.isClosed()) {
+                throw MediaException.conflict("UPLOAD_CANCELLED");
+            }
+            if (!now.isBefore(session.getExpiresAt())) {
+                throw MediaException.conflict("UPLOAD_EXPIRED");
+            }
         }
 
-        // Bước 8: Ghi trước sổ cái MediaObject (SOURCE) để đảm bảo không bỏ sót object nếu client PUT muộn
-        objectRepository.save(
-                MediaObject.builder()
-                        .uploadId(saved.getId())
-                        .bucket(saved.getSourceBucket())
-                        .objectKey(saved.getSourceKey())
-                        .role(ObjectRole.SOURCE)
-                        .mimeType(saved.getDeclaredType())
-                        .fileSize(saved.getSourceSize())
-                        .sha256(saved.getSourceSha256())
-                        .retained(true)
-                        .deleteRequested(false)
-                        .deleteAfter(now.plus(QUARANTINE_RETENTION))
-                        .build());
+        // Bước 3: Tra cứu lũy đẳng theo lô (1 query cho toàn bộ requestIds)
+        List<UUID> requestIds = requests.stream().map(InitMediaUploadRequest::requestId).distinct().toList();
+        Map<UUID, MediaUpload> existingByReq = uploadRepository.findByOwnerIdAndRequestIdIn(ownerId, requestIds)
+                .stream()
+                .collect(Collectors.toMap(MediaUpload::getRequestId, Function.identity()));
 
-        return saved;
+        // Bước 4: Khởi tạo từng bản ghi MediaUpload + MediaAsset / ChatAttachment
+        List<MediaUpload> results = new ArrayList<>(requests.size());
+        for (int i = 0; i < requests.size(); i++) {
+            InitMediaUploadRequest req = requests.get(i);
+            String safeFilename = safeFilenames.get(i);
+            UploadKind kind = kinds.get(i);
+
+            MediaUpload existing = existingByReq.get(req.requestId());
+            if (existing != null) {
+                if (!isSameInitRequest(existing, req, safeFilename)) {
+                    throw MediaException.conflict("IDEMPOTENCY_CONFLICT");
+                }
+                results.add(existing);
+                continue;
+            }
+
+            UploadSession session = sessionsById.get(req.sessionId());
+            TransferMode mode = req.fileSize() > SINGLE_POST_THRESHOLD_BYTES
+                    ? TransferMode.MULTIPART
+                    : TransferMode.POST;
+            String sourceKey = "quarantine/" + session.getId() + "/" + UUID.randomUUID();
+
+            MediaUpload upload = MediaUpload.builder()
+                    .sessionId(session.getId())
+                    .ownerId(ownerId)
+                    .requestId(req.requestId())
+                    .purpose(session.getPurpose())
+                    .kind(kind)
+                    .status(UploadStatus.PENDING_UPLOAD)
+                    .mode(mode)
+                    .filename(safeFilename)
+                    .declaredType(req.mimeType())
+                    .sourceSize(req.fileSize())
+                    .sourceSha256(req.sourceSha256())
+                    .sourceBucket(properties.getQuarantineBucket())
+                    .sourceKey(sourceKey)
+                    .credentialExpiresAt(now.plus(properties.getCredentialTtl()))
+                    .build();
+
+            MediaUpload saved = uploadRepository.saveAndFlush(upload);
+
+            if (session.getPurpose() == UploadPurpose.LISTING) {
+                MediaAsset asset = assetRepository.save(
+                        MediaAsset.builder()
+                                .uploadedBy(userRepository.getReferenceById(ownerId))
+                                .mediaType(mapAssetType(kind))
+                                .objectKey(sourceKey)
+                                .originalName(safeFilename)
+                                .mimeType(req.mimeType())
+                                .fileSize(req.fileSize())
+                                .checksum(req.sourceSha256())
+                                .status(MediaStatus.PENDING_UPLOAD)
+                                .expiresAt(session.getExpiresAt())
+                                .build());
+                saved.setMediaAssetId(asset.getId());
+            } else {
+                chatUploadBridge.reserve(saved, session, req);
+            }
+
+            existingByReq.put(req.requestId(), saved);
+            results.add(saved);
+        }
+
+        return results;
     }
 
     private boolean isSameInitRequest(MediaUpload existing, InitMediaUploadRequest request, String safeFilename) {
@@ -171,7 +194,7 @@ public class UploadInitStoreImpl implements UploadInitStore {
                 && existing.getFilename().equals(safeFilename)
                 && existing.getDeclaredType().equals(request.mimeType())
                 && existing.getSourceSize() == request.fileSize()
-                && existing.getSourceSha256().equals(request.sourceSha256())
+                && Objects.equals(existing.getSourceSha256(), request.sourceSha256())
                 && Objects.equals(existing.getChatAttachmentId(), request.chatAttachmentId());
     }
 

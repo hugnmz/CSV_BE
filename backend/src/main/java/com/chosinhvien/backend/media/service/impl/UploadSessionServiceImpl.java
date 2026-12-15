@@ -54,7 +54,7 @@ public class UploadSessionServiceImpl implements UploadSessionService {
     @Transactional(timeout = 10)
     @Override
     public UploadSessionResponse createListingSession(UUID ownerId) {
-        // Tạo phiên mới cho bài đăng với thời hạn mặc định (30 phút)
+        // Tạo phiên mới cho bài đăng với thời hạn mặc định (10 phút)
         Instant expiresAt = clock.instant().plus(properties.getSessionTtl());
         UploadSession saved = sessionRepository.save(
                 UploadSession.builder()

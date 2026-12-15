@@ -7,7 +7,7 @@ COPY src ./src
 RUN ./mvnw clean package -DskipTests -B
 
 FROM eclipse-temurin:21-jre-alpine
-RUN apk add --no-cache wget curl ffmpeg
+RUN apk add --no-cache wget curl ffmpeg vips-tools
 RUN addgroup -S spring && adduser -S spring -G spring
 USER spring:spring
 WORKDIR /app

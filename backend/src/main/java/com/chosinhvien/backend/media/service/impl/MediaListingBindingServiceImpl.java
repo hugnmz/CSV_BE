@@ -3,8 +3,10 @@ package com.chosinhvien.backend.media.service.impl;
 import com.chosinhvien.backend.listing.entity.MarketPost;
 import com.chosinhvien.backend.listing.entity.MarketPostMedia;
 import com.chosinhvien.backend.listing.entity.MarketPostMediaId;
+import com.chosinhvien.backend.media.common.MediaStatus;
 import com.chosinhvien.backend.media.common.UploadPurpose;
 import com.chosinhvien.backend.media.common.UploadStatus;
+import com.chosinhvien.backend.media.entity.MediaObject;
 import com.chosinhvien.backend.media.entity.MediaUpload;
 import com.chosinhvien.backend.media.entity.UploadSession;
 import com.chosinhvien.backend.media.exception.MediaException;
@@ -13,13 +15,19 @@ import com.chosinhvien.backend.media.repository.MediaObjectRepository;
 import com.chosinhvien.backend.media.repository.MediaUploadRepository;
 import com.chosinhvien.backend.media.repository.UploadSessionRepository;
 import com.chosinhvien.backend.media.service.MediaListingBindingService;
+import com.chosinhvien.backend.media.service.MediaObjectTagSyncService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
-/** Gắn media dùng chung cho create/update; caller giữ khóa bài trước SESSION → UPLOAD. dùng chung cho cả tạo, update, gỡ media khi xóa bài */
+/**
+ * Gắn/gỡ media dùng chung cho tạo, cập nhật, xóa bài đăng.
+ * Đã tối ưu hoàn toàn bằng batch query (không còn N+1) và đồng bộ tag S3 status=temp ở afterCommit.
+ */
 @org.springframework.boot.autoconfigure.condition.ConditionalOnExpression(
         "${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Service
@@ -30,47 +38,57 @@ public class MediaListingBindingServiceImpl implements MediaListingBindingServic
     private final UploadSessionRepository uploadSessionRepository;
     private final MediaAssetRepository assets;
     private final MediaObjectRepository objects;
+    private final MediaObjectTagSyncService tagSyncService;
+
     @Override
     public void replace(MarketPost post, UUID owner, List<UUID> requested) {
         if (requested == null || requested.size() > 15
-                || requested.stream().anyMatch(Objects::isNull) || new HashSet<>(requested).size() != requested.size())
+                || requested.stream().anyMatch(Objects::isNull)
+                || new HashSet<>(requested).size() != requested.size()) {
             throw MediaException.invalid("INVALID_MEDIA_LIST");
+        }
 
-        List<MediaUpload> mediaUploads = requested.stream().map(r -> mediaUploadRepository.findByMediaAssetId(r)
-                .orElseThrow(() ->
-                        MediaException.conflict(
-                                "MEDIA_NOT_MIGRATED"))).toList();
-
-        List<MediaUpload> mediaUploadOlds = post.getMediaList().stream()
-                .map(m -> mediaUploadRepository.findByMediaAssetId(m.getMediaAsset().getId()).orElseThrow(
-                        () ->
-                                MediaException.conflict(
-                                        "MEDIA_NOT_MIGRATED")))
+        List<UUID> existingAssetIds = post.getMediaList().stream()
+                .map(m -> m.getMediaAsset().getId())
                 .toList();
 
-        List<MediaUpload> all = new ArrayList<>(mediaUploads);
+        Set<UUID> allAssetIds = new LinkedHashSet<>(requested);
+        allAssetIds.addAll(existingAssetIds);
+        if (allAssetIds.isEmpty()) {
+            return;
+        }
 
-        all.addAll(mediaUploadOlds);
+        // Batch query 1: tải toàn bộ MediaUpload liên quan trong 1 câu SQL
+        Map<UUID, MediaUpload> uploadsByAsset = mediaUploadRepository.findByMediaAssetIdIn(allAssetIds).stream()
+                .collect(Collectors.toMap(MediaUpload::getMediaAssetId, Function.identity()));
 
-        // lấy ra lock lần lượt theo SESSION -> UPLOAD
-        all.stream().map(MediaUpload::getSessionId)
+        if (uploadsByAsset.size() != allAssetIds.size()) {
+            throw MediaException.conflict("MEDIA_NOT_MIGRATED");
+        }
+
+        // Batch query 2: khóa toàn bộ UploadSession theo thứ tự UUID tăng dần (chống deadlock)
+        List<UUID> sessionIds = uploadsByAsset.values().stream()
+                .map(MediaUpload::getSessionId)
                 .distinct()
                 .sorted()
-                .forEach(id -> uploadSessionRepository.lock(id).orElseThrow());
+                .toList();
+        Map<UUID, UploadSession> sessionsById = uploadSessionRepository.lockAllByIdInOrderById(sessionIds).stream()
+                .collect(Collectors.toMap(UploadSession::getId, Function.identity()));
 
-        Map<UUID, MediaUpload> locked = new HashMap<UUID, MediaUpload>();
-        all.stream()
+        // Batch query 3: khóa toàn bộ MediaUpload theo thứ tự UUID tăng dần
+        List<UUID> uploadIds = uploadsByAsset.values().stream()
                 .map(MediaUpload::getId)
                 .distinct()
                 .sorted()
-                .forEach(id -> locked.put(id, mediaUploadRepository.lock(id).orElseThrow()));
+                .toList();
+        Map<UUID, MediaUpload> lockedUploads = mediaUploadRepository.lockAllByIdInOrderById(uploadIds).stream()
+                .collect(Collectors.toMap(MediaUpload::getId, Function.identity()));
 
-
-        for(MediaUpload m : mediaUploads){
-            MediaUpload me = locked.get(m.getId());
-
-            UploadSession up = uploadSessionRepository.findById(m.getSessionId()).orElseThrow();
-
+        Instant now = Instant.now();
+        List<UUID> newlyBoundUploadIds = new ArrayList<>();
+        for (UUID assetId : requested) {
+            MediaUpload me = lockedUploads.get(uploadsByAsset.get(assetId).getId());
+            UploadSession session = sessionsById.get(me.getSessionId());
             boolean alreadyHere = post.getId().equals(me.getListingId());
 
             if (me.getPurpose() != UploadPurpose.LISTING
@@ -78,33 +96,77 @@ public class MediaListingBindingServiceImpl implements MediaListingBindingServic
                     || me.getStatus() != UploadStatus.READY
                     || me.getAvatarUserId() != null
                     || (me.getListingId() != null && !alreadyHere)
-                    || (!alreadyHere
-                    && (up.isClosed()
-                    || !Instant.now().isBefore(up.getExpiresAt()))))
+                    || (!alreadyHere && (session == null || session.isClosed() || !now.isBefore(session.getExpiresAt())))) {
                 throw MediaException.conflict("MEDIA_NOT_READY_OR_ALREADY_BOUND");
-            me.setListingId(post.getId());
+            }
+
+            if (!alreadyHere) {
+                me.setListingId(post.getId());
+                newlyBoundUploadIds.add(me.getId());
+            }
         }
 
-        // xóa các media cũ bị gỡ bỏ
-        for (var ref : mediaUploadOlds)
-            if (!requested.contains(ref.getMediaAssetId())) release(locked.get(ref.getId()));
+        // Xác định các media cũ bị gỡ bỏ khỏi bài đăng
+        Set<UUID> requestedSet = new HashSet<>(requested);
+        List<UUID> releasedUploadIds = new ArrayList<>();
+        List<UUID> releasedAssetIds = new ArrayList<>();
+        for (UUID oldAssetId : existingAssetIds) {
+            if (!requestedSet.contains(oldAssetId)) {
+                MediaUpload oldUpload = lockedUploads.get(uploadsByAsset.get(oldAssetId).getId());
+                oldUpload.setListingId(null);
+                oldUpload.setStatus(UploadStatus.DELETING);
+                releasedUploadIds.add(oldUpload.getId());
+                releasedAssetIds.add(oldAssetId);
+            }
+        }
 
-        // Giữ link còn dùng để tránh DELETE+INSERT cùng khóa composite trong một flush.
-        post.getMediaList().removeIf(link -> !requested.contains(link.getMediaAsset().getId()));
+        if (!releasedAssetIds.isEmpty()) {
+            assets.findAllById(releasedAssetIds).forEach(asset -> asset.setStatus(MediaStatus.DELETED));
+        }
 
-        // sắp xếp lại thứ tự
-        for(int i = 0; i< requested.size(); i++){
-            UUID id = requested.get(i);
+        // Batch query 4: tải toàn bộ MediaObject liên quan để cập nhật trạng thái & đồng bộ tag S3
+        List<UUID> tagTargetUploadIds = new ArrayList<>(newlyBoundUploadIds.size() + releasedUploadIds.size());
+        tagTargetUploadIds.addAll(newlyBoundUploadIds);
+        tagTargetUploadIds.addAll(releasedUploadIds);
 
-            Optional<MarketPostMedia> existing = post.getMediaList().stream().filter(m -> m.getMediaAsset().getId().equals(id)).findFirst();
+        if (!tagTargetUploadIds.isEmpty()) {
+            Set<UUID> newlyBoundSet = new HashSet<>(newlyBoundUploadIds);
+            Set<UUID> releasedSet = new HashSet<>(releasedUploadIds);
+            List<MediaObject> toClearTemp = new ArrayList<>();
+            List<MediaObject> toMarkTemp = new ArrayList<>();
 
-            if(existing.isPresent()) existing.get().setSortOrder(i);
-            else{
+            for (MediaObject obj : objects.findByUploadIdInOrderById(tagTargetUploadIds)) {
+                if (newlyBoundSet.contains(obj.getUploadId()) && obj.isRetained()) {
+                    toClearTemp.add(obj);
+                } else if (releasedSet.contains(obj.getUploadId())) {
+                    obj.setRetained(false);
+                    obj.setDeleteRequested(true);
+                    obj.setDeleteAfter(now);
+                    toMarkTemp.add(obj);
+                }
+            }
+
+            // Đồng bộ tag S3/MinIO song song ngoài DB transaction sau khi commit
+            tagSyncService.clearTempTagsAfterCommit(toClearTemp);
+            tagSyncService.markTempTagsAfterCommit(toMarkTemp);
+        }
+
+        // Giữ link còn dùng để tránh DELETE+INSERT cùng khóa composite trong 1 flush
+        post.getMediaList().removeIf(link -> !requestedSet.contains(link.getMediaAsset().getId()));
+        Map<UUID, MarketPostMedia> existingLinksByAsset = post.getMediaList().stream()
+                .collect(Collectors.toMap(link -> link.getMediaAsset().getId(), Function.identity()));
+
+        for (int i = 0; i < requested.size(); i++) {
+            UUID assetId = requested.get(i);
+            MarketPostMedia existing = existingLinksByAsset.get(assetId);
+            if (existing != null) {
+                existing.setSortOrder(i);
+            } else {
                 post.getMediaList().add(
                         MarketPostMedia.builder()
                                 .id(new MarketPostMediaId())
                                 .marketPost(post)
-                                .mediaAsset(assets.getReferenceById(id))
+                                .mediaAsset(assets.getReferenceById(assetId))
                                 .sortOrder(i)
                                 .build());
             }
@@ -114,21 +176,5 @@ public class MediaListingBindingServiceImpl implements MediaListingBindingServic
     @Override
     public void releaseAll(MarketPost post) {
         replace(post, post.getSeller().getId(), List.of());
-    }
-
-    // gỡ các old
-    private void release(MediaUpload upload) {
-        upload.setListingId(null);
-        upload.setStatus(UploadStatus.DELETING);
-        assets.findById(upload.getMediaAssetId())
-                .ifPresent(
-                        asset ->
-                                asset.setStatus(
-                                        com.chosinhvien.backend.media.common.MediaStatus.DELETED));
-        for (var object : objects.findByUploadIdOrderById(upload.getId())) {
-            object.setRetained(false);
-            object.setDeleteRequested(true);
-            object.setDeleteAfter(Instant.now());
-        }
     }
 }

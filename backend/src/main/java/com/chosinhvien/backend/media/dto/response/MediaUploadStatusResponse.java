@@ -12,4 +12,18 @@ public record MediaUploadStatusResponse(
         UUID chatAttachmentId,
         String filename,
         long fileSize,
-        String errorCode) {}
+        String errorCode,
+        UploadCredentialsResponse credentials) {
+
+    public MediaUploadStatusResponse(
+            UUID uploadId,
+            UploadStatus status,
+            UploadKind mediaType,
+            UUID mediaAssetId,
+            UUID chatAttachmentId,
+            String filename,
+            long fileSize,
+            String errorCode) {
+        this(uploadId, status, mediaType, mediaAssetId, chatAttachmentId, filename, fileSize, errorCode, null);
+    }
+}

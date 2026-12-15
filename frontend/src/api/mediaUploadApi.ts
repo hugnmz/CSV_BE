@@ -5,6 +5,7 @@ import type {
   MediaUploadStatusResponse,
   MultipartStatusResponse,
   PartUrlsResponse,
+  PresignedDownloadUrlResponse,
   UploadCredentialsResponse,
   UploadSessionResponse,
 } from '../types/media.types';
@@ -46,10 +47,23 @@ export const mediaUploadApi = {
     await api.delete(`/media/upload-sessions/${sessionId}`);
   },
 
-  // Khởi tạo upload và giữ chỗ quota nguyên tử
+  // Khởi tạo upload đơn lẻ kèm nhúng sẵn POST credentials
   async initUpload(payload: InitMediaUploadRequest, signal?: AbortSignal): Promise<MediaUploadStatusResponse> {
     const res = await api.post<ApiResponse<MediaUploadStatusResponse>>('/media/init-upload', payload, { signal });
     return unwrap(res.data, 'Không thể khởi tạo tải lên');
+  },
+
+  // Khởi tạo theo lô tối đa 15 tệp trong 1 request + 1 DB tx, trả luôn POST credentials
+  async initUploadsBatch(
+    items: InitMediaUploadRequest[],
+    signal?: AbortSignal,
+  ): Promise<MediaUploadStatusResponse[]> {
+    const res = await api.post<ApiResponse<MediaUploadStatusResponse[]>>(
+      '/media/init-uploads',
+      { items },
+      { signal },
+    );
+    return unwrap(res.data, 'Không thể khởi tạo lô tải lên');
   },
 
   // Xin cấp hoặc gia hạn POST Policy / thông số multipart
@@ -111,7 +125,20 @@ export const mediaUploadApi = {
     await api.delete(`/media/${uploadId}`);
   },
 
-  // Tải tệp tổng quát (PDF/Office/ZIP...) của bài đăng qua endpoint kiểm tra quyền
+  // Cấp Presigned GET URL (Content-Disposition: attachment) tải thẳng tệp từ S3/MinIO
+  async getListingFileDownloadUrl(
+    postId: string,
+    assetId: string,
+    signal?: AbortSignal,
+  ): Promise<PresignedDownloadUrlResponse> {
+    const res = await api.get<ApiResponse<PresignedDownloadUrlResponse>>(
+      `/listings/${postId}/media/${assetId}/url`,
+      { signal },
+    );
+    return unwrap(res.data, 'Không thể tạo liên kết tải tệp');
+  },
+
+  // Giữ fallback stream trực tiếp khi cần
   async downloadListingFile(postId: string, assetId: string, signal?: AbortSignal): Promise<Blob> {
     const res = await api.get<Blob>(`/listings/${postId}/media/${assetId}/content`, {
       responseType: 'blob',

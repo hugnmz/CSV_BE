@@ -60,7 +60,7 @@ export interface InitMediaUploadRequest {
   filename: string;
   mimeType: string;
   fileSize: number;
-  sourceSha256: string;
+  sourceSha256?: string | null;
   chatAttachmentId?: string | null;
 }
 
@@ -73,6 +73,15 @@ export interface MediaUploadStatusResponse {
   filename: string;
   fileSize: number;
   errorCode: string | null;
+  credentials?: UploadCredentialsResponse | null;
+}
+
+export interface PresignedDownloadUrlResponse {
+  url: string;
+  thumbnailUrl?: string | null;
+  filename: string;
+  contentType: string;
+  expiresAt: string;
 }
 
 export interface UploadCredentialsResponse {
