@@ -473,6 +473,7 @@ export class MediaUploadManager {
   }
 
   private applyError(localId: string, err: unknown): void {
+    console.error('[MediaUpload] upload failed for item', localId, err);
     const reason = extractServerReason(err);
     const isPolicyReject = reason === 'ACTIVE_CONTENT_NOT_ALLOWED'
       || reason === 'UNSUPPORTED_FILE_TYPE'

@@ -59,7 +59,7 @@ export ECR_REGISTRY ECR_REPOSITORY IMAGE_TAG
 
 echo "==> [4/6] Đảm bảo các dịch vụ hạ tầng đang chạy"
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d \
-  postgres redis elasticsearch rabbitmq clamav
+  postgres redis elasticsearch rabbitmq
 
 echo "==> [5/6] Kéo image mới và khởi động lại Backend"
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" pull backend
