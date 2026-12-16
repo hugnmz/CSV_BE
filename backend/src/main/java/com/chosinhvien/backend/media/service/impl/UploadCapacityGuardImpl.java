@@ -6,7 +6,6 @@ import com.chosinhvien.backend.media.repository.MediaOutboxRepository;
 import com.chosinhvien.backend.media.repository.MediaUploadRepository;
 import com.chosinhvien.backend.media.service.UploadCapacityGuard;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,7 +17,6 @@ import java.time.Instant;
  * Triển khai bảo vệ backpressure mềm cho toàn bộ pipeline upload, truy vấn hoàn toàn qua Spring Data JPA Repository.
  */
 @Component
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class UploadCapacityGuardImpl implements UploadCapacityGuard {
 
     private static final Duration STALLED_OUTBOX_WINDOW = Duration.ofMinutes(5);

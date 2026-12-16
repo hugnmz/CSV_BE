@@ -12,7 +12,6 @@ import com.chosinhvien.backend.media.service.UploadAuthorization;
 import com.chosinhvien.backend.media.service.UploadCancellationService;
 import com.chosinhvien.backend.messaging.repository.MessageRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,7 +23,6 @@ import java.util.UUID;
  */
 @Service
 @RequiredArgsConstructor
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class UploadCancellationServiceImpl implements UploadCancellationService {
 
     private final UploadAuthorization authorization;

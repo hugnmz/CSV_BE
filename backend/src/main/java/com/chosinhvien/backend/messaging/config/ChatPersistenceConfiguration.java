@@ -48,17 +48,6 @@ public class ChatPersistenceConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = "app.chat.attachments.enabled", havingValue = "true")
-    ThreadPoolTaskScheduler chatAttachmentScheduler() {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("chat-attachment-");
-        scheduler.setWaitForTasksToCompleteOnShutdown(true);
-        scheduler.setAwaitTerminationSeconds(5);
-        return scheduler;
-    }
-
-    @Bean
     static BeanPostProcessor chatMessagingTimeout() {
         return new BeanPostProcessor() {
             @Override

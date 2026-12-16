@@ -14,7 +14,6 @@ import java.util.UUID;
 import com.chosinhvien.backend.messaging.service.ConversationAccessService;
 import lombok.RequiredArgsConstructor;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -22,7 +21,6 @@ import org.springframework.stereotype.Service;
 /** Không lộ session/media ID của tài khoản khác; chat kiểm tra membership ở mỗi request. */
 @Service
 @RequiredArgsConstructor
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class UploadAuthorizationImpl implements UploadAuthorization {
 
     private final UploadSessionRepository uploadSessionRepository;

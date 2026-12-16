@@ -10,7 +10,6 @@ import jakarta.validation.constraints.NotNull;
 
 import lombok.RequiredArgsConstructor;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,7 +21,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/listings")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class ListingVisibilityController {
 
     private final ListingMediaLifecycleService listingMediaLifecycleService;

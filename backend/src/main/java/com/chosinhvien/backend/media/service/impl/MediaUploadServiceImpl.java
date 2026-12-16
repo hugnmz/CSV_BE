@@ -17,7 +17,6 @@ import com.chosinhvien.backend.media.service.*;
 import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,7 +42,6 @@ import java.util.stream.Stream;
  */
 @Service
 @Slf4j
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class MediaUploadServiceImpl implements MediaUploadService {
 
     private static final long FILE_HEADER_INSPECT_BYTES = 8192L;

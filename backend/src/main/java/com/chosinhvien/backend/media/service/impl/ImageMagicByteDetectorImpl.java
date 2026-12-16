@@ -4,7 +4,6 @@ import com.chosinhvien.backend.media.exception.MediaException;
 import com.chosinhvien.backend.media.service.ImageMagicByteDetector;
 import com.chosinhvien.backend.media.service.MediaFilePolicy;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -19,7 +18,6 @@ import java.nio.file.Path;
  */
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class ImageMagicByteDetectorImpl implements ImageMagicByteDetector {
 
     private static final int HEADER_BYTES = 12;

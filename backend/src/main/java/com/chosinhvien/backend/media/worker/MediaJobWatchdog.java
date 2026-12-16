@@ -10,7 +10,6 @@ import com.chosinhvien.backend.media.repository.MediaJobRepository;
 import com.chosinhvien.backend.media.repository.MediaOutboxRepository;
 import com.chosinhvien.backend.media.repository.MediaUploadRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -27,7 +26,6 @@ import java.util.UUID;
  * hoặc worker bị crash giữa chừng (RUNNING nhưng leaseUntil đã hết hạn) để phát lại qua outbox.
  */
 @Component
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class MediaJobWatchdog {
 
     private static final int BATCH_SIZE = 20;

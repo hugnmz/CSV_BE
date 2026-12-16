@@ -18,7 +18,6 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -41,7 +40,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 @Slf4j
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class MediaOutboxRelay implements MediaOutboxDispatcher {
 
     private static final int BATCH_SIZE = 20;

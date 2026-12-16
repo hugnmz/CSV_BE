@@ -70,11 +70,7 @@ app:
       batch-timeout-ms: ${CHAT_RABBIT_BATCH_TIMEOUT_MS:500}
       confirm-timeout-ms: ${CHAT_RABBIT_CONFIRM_TIMEOUT_MS:3000}
     attachments:
-      enabled: ${CHAT_ATTACHMENTS_ENABLED:false}
       bucket: ${CHAT_ATTACHMENT_BUCKET:chat-private}
-      scanner-host: ${CHAT_SCANNER_HOST:127.0.0.1}
-      scanner-port: ${CHAT_SCANNER_PORT:3310}
-      scan-timeout-seconds: ${CHAT_SCAN_TIMEOUT_SECONDS:30}
       daily-bytes: ${CHAT_ATTACHMENT_DAILY_BYTES:104857600}
       daily-files: ${CHAT_ATTACHMENT_DAILY_FILES:100}
     peer:
@@ -96,9 +92,6 @@ app:
       invites-per-minute: ${CHAT_CALL_INVITES_PER_MINUTE:6}
 
   media:
-    enabled: ${MEDIA_UPLOAD_ENABLED:false}
-    api-enabled: ${MEDIA_API_ENABLED:true}
-    worker-enabled: ${MEDIA_WORKER_ENABLED:false}
     worker-kind: ${MEDIA_WORKER_KIND:light}
     image-bytes: ${MEDIA_IMAGE_BYTES:10485760}
     video-bytes: ${MEDIA_VIDEO_BYTES:104857600}
@@ -116,7 +109,5 @@ app:
     signer-access-key: ${MEDIA_MINIO_SIGNER_ACCESS_KEY:${minio.access-key:}}
     signer-secret-key: ${MEDIA_MINIO_SIGNER_SECRET_KEY:${minio.secret-key:}}
     region: ${MEDIA_MINIO_REGION:${minio.region:us-east-1}}
-    scanner-host: ${MEDIA_SCANNER_HOST:${CHAT_SCANNER_HOST:127.0.0.1}}
-    scanner-port: ${MEDIA_SCANNER_PORT:${CHAT_SCANNER_PORT:3310}}
     session-ttl: ${MEDIA_SESSION_TTL:10m}
     credential-ttl: ${MEDIA_CREDENTIAL_TTL:10m}

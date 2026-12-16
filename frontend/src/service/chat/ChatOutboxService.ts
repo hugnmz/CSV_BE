@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '../../stores/authStore';
+import { useCallStore } from '../../stores/callStore';
 import { useChatRuntimeStore } from '../../stores/chatRuntimeStore';
 import { useChatStore } from '../../stores/chatStore';
 import type { ChatCapabilities, ChatMessage, InboxState, SendTextResult } from '../../types/chat.types';
@@ -23,6 +24,8 @@ export class ChatOutboxService {
   private timer?: ReturnType<typeof setInterval>;
   private onlineHandler?: () => void;
   private flight?: Promise<void>;
+  private nudgeFlight?: Promise<void>;
+  private readonly pendingNudges = new Map<string, number>();
   private syncRevision = 0;
   private syncedRevision = -1;
   private callbacks?: OutboxCallbacks;
@@ -92,8 +95,8 @@ export class ChatOutboxService {
       await configure();
       if (!current()) return;
 
-      // Tạm tắt polling GET /inbox + /sync định kỳ 30s để test thuần độ ổn định WebRTC P2P;
-      // timer 3s chỉ dùng flush outbox lên server, còn /inbox + /sync chỉ chạy lúc mở phiên / reconnect.
+      // Timer 3s dùng flush outbox lên server; /inbox + /sync toàn bộ chạy lúc mở phiên / reconnect,
+      // còn đồng bộ fallback tức thì theo từng hội thoại được kích hoạt bởi STOMP /user/queue/chat-sync.
       this.timer = setInterval(() => {
         void this.tick();
       }, 3000);
@@ -118,6 +121,8 @@ export class ChatOutboxService {
     }
     this.session = undefined;
     this.flight = undefined;
+    this.nudgeFlight = undefined;
+    this.pendingNudges.clear();
     this.syncRevision++;
     useChatRuntimeStore.getState().setDurable(false);
     useChatRuntimeStore.getState().setAttachments(false);
@@ -130,6 +135,34 @@ export class ChatOutboxService {
   reconnect(): void {
     this.syncRevision++;
     void this.tick();
+  }
+
+  syncConversation(conversationId: string, latestSequence = 0): void {
+    if (!conversationId) return;
+    const session = this.session;
+    const controller = this.controller;
+    if (!session || !controller || !this.current(session, controller)) return;
+
+    const existing = this.pendingNudges.get(conversationId) ?? 0;
+    this.pendingNudges.set(conversationId, Math.max(existing, latestSequence));
+
+    if (this.nudgeFlight) return;
+    const flight = this.drainNudges(session, controller)
+      .catch(error => {
+        if (this.current(session, controller) && error instanceof LocalChatError) {
+          this.localError();
+        }
+      })
+      .finally(() => {
+        if (this.nudgeFlight === flight) {
+          this.nudgeFlight = undefined;
+          if (this.pendingNudges.size > 0 && this.current(session, controller)) {
+            const [nextId, nextSeq] = this.pendingNudges.entries().next().value as [string, number];
+            this.syncConversation(nextId, nextSeq);
+          }
+        }
+      });
+    this.nudgeFlight = flight;
   }
 
   async sendText(conversationId: string, raw: string): Promise<SendTextResult> {
@@ -379,6 +412,75 @@ export class ChatOutboxService {
       this.callbacks?.changed();
     } catch (error) {
       if (current() && error instanceof LocalChatError) this.localError();
+    }
+  }
+
+  private async drainNudges(session: LocalSession, controller: AbortController): Promise<void> {
+    const current = () => this.current(session, controller);
+    while (this.pendingNudges.size > 0 && current()) {
+      const next = this.pendingNudges.entries().next().value as [string, number] | undefined;
+      if (!next) break;
+      const [conversationId, targetSequence] = next;
+      this.pendingNudges.delete(conversationId);
+
+      let cursor = await this.db.cursor(session, conversationId);
+      if (!current()) return;
+      if (targetSequence > 0 && cursor >= targetSequence) continue;
+
+      let rounds = 0;
+      let hasMore = true;
+      let syncedAny = false;
+
+      while (hasMore && rounds++ < 5 && current()) {
+        const page = await this.api.sync(conversationId, cursor, controller.signal);
+        if (!current()) return;
+
+        const existingMessages = useChatRuntimeStore.getState().messages;
+        const activeChats = useChatStore.getState().activeChats;
+        const isWindowVisible = activeChats.some(
+          chat => chat.conversation.id === conversationId && !chat.isMinimized
+        );
+        const callState = useCallStore.getState();
+        const isInCallForConversation =
+          callState.conversationId === conversationId && callState.phase === 'CONNECTED';
+
+        await this.db.save(session, page.messages, {
+          conversation: conversationId,
+          sequence: page.nextSequence,
+        });
+        if (!current()) return;
+
+        for (const message of page.messages) {
+          const alreadySeen = existingMessages.some(
+            item =>
+              item.id === message.id ||
+              Boolean(
+                item.clientMessageId &&
+                  message.clientMessageId &&
+                  item.clientMessageId === message.clientMessageId &&
+                  item.senderId === message.senderId &&
+                  item.conversationId === message.conversationId
+              )
+          );
+          useChatRuntimeStore.getState().receive(message);
+          if (!alreadySeen && message.senderId !== session.account) {
+            if (!isWindowVisible) {
+              useChatRuntimeStore.getState().incrementUnread(conversationId);
+            }
+            if (isInCallForConversation) {
+              callState.bumpInCallUnread();
+            }
+          }
+          syncedAny = true;
+        }
+
+        cursor = page.nextSequence;
+        hasMore = page.hasMore;
+      }
+
+      if (syncedAny && current()) {
+        this.callbacks?.changed();
+      }
     }
   }
 

@@ -14,7 +14,6 @@ import com.chosinhvien.backend.media.dto.request.VisibilityRequest;
 import com.chosinhvien.backend.media.service.ListingMediaLifecycleService;
 import com.chosinhvien.backend.media.service.MediaListingBindingService;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,7 +27,6 @@ import java.util.UUID;
  * Quản lý vòng đời ẩn/hiện và xóa vĩnh viễn bài đăng gắn với chính sách giữ/dọn media.
  * Khóa bi quan bài đăng kết hợp kiểm tra lịch sử giao dịch để ngăn xóa bài đã có giao dịch.
  */
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Service
 public class ListingMediaLifecycleServiceImpl implements ListingMediaLifecycleService {
 

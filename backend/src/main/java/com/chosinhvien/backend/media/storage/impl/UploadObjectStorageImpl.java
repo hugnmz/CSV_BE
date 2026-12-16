@@ -19,7 +19,6 @@ import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import org.springframework.beans.factory.DisposableBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ContentDisposition;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -42,7 +41,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 @Slf4j
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class UploadObjectStorageImpl implements UploadObjectStorage, DisposableBean {
 
     public static final long MULTIPART_CHUNK_BYTES = 5L * 1024 * 1024;

@@ -37,7 +37,8 @@ public class JwtChannelInterceptor implements ChannelInterceptor {
     private static final Set<String> SUBSCRIBE_DESTINATIONS = Set.of(
             "/user/queue/webrtc-signals",
             "/user/queue/call-signals",
-            "/user/queue/media-status"
+            "/user/queue/media-status",
+            "/user/queue/chat-sync"
     );
 
     private final JwtTokenProvider jwtTokenProvider;

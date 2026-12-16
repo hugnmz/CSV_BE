@@ -6,7 +6,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.chosinhvien.backend.auth.entity.User;
 import com.chosinhvien.backend.media.service.MediaChatBindingService;
+import com.chosinhvien.backend.messaging.dto.response.ChatSyncNudgeEvent;
 import com.chosinhvien.backend.messaging.entity.ChatCounter;
 import com.chosinhvien.backend.messaging.entity.Conversation;
 import com.chosinhvien.backend.messaging.rabbit.ChatPersistEnvelope;
@@ -16,6 +18,7 @@ import com.chosinhvien.backend.messaging.repository.MessageRepository;
 import com.chosinhvien.backend.messaging.service.impl.ChatBatchPersistenceServiceImpl;
 import com.chosinhvien.backend.messaging.service.model.SequencedPersistRow;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,7 +29,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.beans.factory.ObjectProvider;
 
 @ExtendWith(MockitoExtension.class)
 class ChatBatchPersistenceServiceTest {
@@ -41,7 +43,10 @@ class ChatBatchPersistenceServiceTest {
     private MessageRepository messageRepository;
 
     @Mock
-    private ObjectProvider<MediaChatBindingService> mediaBindingProvider;
+    private MediaChatBindingService mediaChatBindingService;
+
+    @Mock
+    private ChatSyncNotifier chatSyncNotifier;
 
     private ChatBatchPersistenceServiceImpl persistenceService;
 
@@ -51,7 +56,8 @@ class ChatBatchPersistenceServiceTest {
                 conversationRepository,
                 counterRepository,
                 messageRepository,
-                mediaBindingProvider
+                mediaChatBindingService,
+                chatSyncNotifier
         );
     }
 
@@ -61,13 +67,31 @@ class ChatBatchPersistenceServiceTest {
         UUID convA = UUID.fromString("00000000-0000-0000-0000-000000000001");
         UUID convB = UUID.fromString("00000000-0000-0000-0000-000000000002");
         UUID sender = UUID.randomUUID();
+        UUID partnerA = UUID.randomUUID();
+        UUID partnerB = UUID.randomUUID();
         UUID duplicateId = UUID.randomUUID();
         UUID freshA1 = UUID.randomUUID();
         UUID freshA2 = UUID.randomUUID();
         UUID freshB1 = UUID.randomUUID();
 
-        when(conversationRepository.findByIdForUpdate(convA)).thenReturn(Optional.of(new Conversation()));
-        when(conversationRepository.findByIdForUpdate(convB)).thenReturn(Optional.of(new Conversation()));
+        User senderUser = new User();
+        senderUser.setId(sender);
+        User partnerAUser = new User();
+        partnerAUser.setId(partnerA);
+        User partnerBUser = new User();
+        partnerBUser.setId(partnerB);
+
+        Conversation entityA = Conversation.builder()
+                .buyer(senderUser)
+                .seller(partnerAUser)
+                .build();
+        Conversation entityB = Conversation.builder()
+                .buyer(senderUser)
+                .seller(partnerBUser)
+                .build();
+
+        when(conversationRepository.findByIdForUpdate(convA)).thenReturn(Optional.of(entityA));
+        when(conversationRepository.findByIdForUpdate(convB)).thenReturn(Optional.of(entityB));
 
         when(messageRepository.findExistingClientMessageIds(eq(convA), anyCollection()))
                 .thenReturn(List.of(duplicateId));
@@ -101,5 +125,13 @@ class ChatBatchPersistenceServiceTest {
         ArgumentCaptor<Map<UUID, Instant>> timestampsCaptor = ArgumentCaptor.forClass(Map.class);
         verify(conversationRepository).batchAdvanceUpdatedAt(timestampsCaptor.capture());
         assertThat(timestampsCaptor.getValue()).hasSize(2);
+
+        ArgumentCaptor<Collection<UUID>> recipientsA = ArgumentCaptor.forClass(Collection.class);
+        verify(chatSyncNotifier).notifyAfterCommit(recipientsA.capture(), eq(new ChatSyncNudgeEvent(convA, 12L)));
+        assertThat(recipientsA.getValue()).containsExactlyInAnyOrder(sender, partnerA);
+
+        ArgumentCaptor<Collection<UUID>> recipientsB = ArgumentCaptor.forClass(Collection.class);
+        verify(chatSyncNotifier).notifyAfterCommit(recipientsB.capture(), eq(new ChatSyncNudgeEvent(convB, 1L)));
+        assertThat(recipientsB.getValue()).containsExactlyInAnyOrder(sender, partnerB);
     }
 }

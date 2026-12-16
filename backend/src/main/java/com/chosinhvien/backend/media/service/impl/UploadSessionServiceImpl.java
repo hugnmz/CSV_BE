@@ -12,7 +12,6 @@ import com.chosinhvien.backend.media.service.UploadCancellationService;
 import com.chosinhvien.backend.media.service.UploadSessionService;
 import com.chosinhvien.backend.messaging.service.ConversationAccessService;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -26,7 +25,6 @@ import java.util.UUID;
  * Triển khai quản lý phiên upload (SRP: chỉ quản lý lifecycle của UploadSession, không xử lý byte hay MinIO).
  */
 @Service
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class UploadSessionServiceImpl implements UploadSessionService {
 
     private final UploadSessionRepository sessionRepository;

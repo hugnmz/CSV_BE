@@ -10,7 +10,6 @@ import com.chosinhvien.backend.media.service.ChatUploadBridge;
 import com.chosinhvien.backend.messaging.repository.MessageRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -27,7 +26,6 @@ import java.util.*;
  * Đã loại bỏ hoàn toàn N+1 query existsByAttachmentId trong vòng lặp.
  */
 @Component
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 @Slf4j
 public class UploadSessionReaper {
 

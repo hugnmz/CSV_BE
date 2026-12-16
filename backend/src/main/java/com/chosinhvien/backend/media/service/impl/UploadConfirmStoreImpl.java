@@ -11,9 +11,7 @@ import com.chosinhvien.backend.media.service.ChatUploadBridge;
 import com.chosinhvien.backend.media.service.MediaOutboxDispatcher;
 import com.chosinhvien.backend.media.service.UploadAuthorization;
 import com.chosinhvien.backend.media.service.UploadConfirmStore;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -30,7 +28,6 @@ import java.util.UUID;
  * và luồng bất đồng bộ (VIDEO -> media.video).
  */
 @Service
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class UploadConfirmStoreImpl implements UploadConfirmStore {
 
     private final MediaUploadRepository uploadRepository;
@@ -40,7 +37,7 @@ public class UploadConfirmStoreImpl implements UploadConfirmStore {
     private final MediaOutboxRepository outboxRepository;
     private final ChatUploadBridge chatUploadBridge;
     private final UploadAuthorization authorization;
-    private final ObjectProvider<MediaOutboxDispatcher> outboxDispatcherProvider;
+    private final MediaOutboxDispatcher outboxDispatcher;
     private final Clock clock;
 
     public UploadConfirmStoreImpl(
@@ -51,7 +48,7 @@ public class UploadConfirmStoreImpl implements UploadConfirmStore {
             MediaOutboxRepository outboxRepository,
             ChatUploadBridge chatUploadBridge,
             UploadAuthorization authorization,
-            ObjectProvider<MediaOutboxDispatcher> outboxDispatcherProvider,
+            MediaOutboxDispatcher outboxDispatcher,
             @Qualifier("mediaClock") Clock clock) {
         this.uploadRepository = uploadRepository;
         this.assetRepository = assetRepository;
@@ -60,7 +57,7 @@ public class UploadConfirmStoreImpl implements UploadConfirmStore {
         this.outboxRepository = outboxRepository;
         this.chatUploadBridge = chatUploadBridge;
         this.authorization = authorization;
-        this.outboxDispatcherProvider = outboxDispatcherProvider;
+        this.outboxDispatcher = outboxDispatcher;
         this.clock = clock;
     }
 
@@ -126,12 +123,11 @@ public class UploadConfirmStoreImpl implements UploadConfirmStore {
 
             // Kích hoạt đẩy RabbitMQ ngay sau khi commit DB (loại bỏ độ trễ 1s của Outbox poll)
             UUID outboxId = outbox.getId();
-            MediaOutboxDispatcher dispatcher = outboxDispatcherProvider.getIfAvailable();
-            if (dispatcher != null && TransactionSynchronizationManager.isSynchronizationActive()) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        dispatcher.dispatchAsync(outboxId);
+                        outboxDispatcher.dispatchAsync(outboxId);
                     }
                 });
             }

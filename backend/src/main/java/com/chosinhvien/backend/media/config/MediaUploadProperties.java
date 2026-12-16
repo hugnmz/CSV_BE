@@ -13,9 +13,6 @@ import java.time.Duration;
 @Setter
 @ConfigurationProperties("app.media")
 public class MediaUploadProperties {
-    private boolean enabled;
-    private boolean apiEnabled = true;
-    private boolean workerEnabled;
     private String workerKind = "light";
     private long imageBytes = 10L * 1024 * 1024;
     private long videoBytes = 100L * 1024 * 1024;
@@ -57,7 +54,4 @@ public class MediaUploadProperties {
     private int imageMaxEdgePx = 16384;
     private Duration presignedGetTtl = Duration.ofMinutes(10);
     private boolean lifecycleAutoConfigure = true;
-    private String scannerHost = "clamav";
-    private int scannerPort = 3310;
-    private Duration scanTimeout = Duration.ofMinutes(3);
 }

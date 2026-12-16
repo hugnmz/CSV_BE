@@ -137,14 +137,4 @@ export const mediaUploadApi = {
     );
     return unwrap(res.data, 'Không thể tạo liên kết tải tệp');
   },
-
-  // Giữ fallback stream trực tiếp khi cần
-  async downloadListingFile(postId: string, assetId: string, signal?: AbortSignal): Promise<Blob> {
-    const res = await api.get<Blob>(`/listings/${postId}/media/${assetId}/content`, {
-      responseType: 'blob',
-      signal,
-      timeout: 120_000,
-    });
-    return res.data;
-  },
 };

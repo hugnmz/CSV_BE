@@ -4,7 +4,6 @@ import com.chosinhvien.backend.listing.repository.MarketPostRepository;
 import com.chosinhvien.backend.media.service.ListingMediaLifecycleService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -21,7 +20,6 @@ import java.util.UUID;
  */
 @Component
 @Slf4j
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class ExpiredListingPurgeWorker {
 
     private static final int BATCH_SIZE = 50;

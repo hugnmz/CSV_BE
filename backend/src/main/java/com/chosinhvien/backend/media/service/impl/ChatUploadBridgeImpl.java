@@ -11,7 +11,6 @@ import com.chosinhvien.backend.messaging.common.ChatAttachmentState;
 import com.chosinhvien.backend.messaging.entity.ChatAttachment;
 import com.chosinhvien.backend.messaging.repository.ChatAttachmentRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +22,6 @@ import java.util.UUID;
 /**
  * Triển khai cầu nối giữa MediaUpload và ChatAttachment trong cùng transaction của người gọi.
  */
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 @Service
 @RequiredArgsConstructor
 public class ChatUploadBridgeImpl implements ChatUploadBridge {

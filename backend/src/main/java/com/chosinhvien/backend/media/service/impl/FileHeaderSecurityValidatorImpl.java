@@ -2,7 +2,6 @@ package com.chosinhvien.backend.media.service.impl;
 
 import com.chosinhvien.backend.media.exception.MediaException;
 import com.chosinhvien.backend.media.service.FileHeaderSecurityValidator;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -14,7 +13,6 @@ import java.util.Locale;
  * - Đối chiếu chữ ký cơ bản với nhóm định dạng đã khai báo.
  */
 @Component
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class FileHeaderSecurityValidatorImpl implements FileHeaderSecurityValidator {
 
     @Override

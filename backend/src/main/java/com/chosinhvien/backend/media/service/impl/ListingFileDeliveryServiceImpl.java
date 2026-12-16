@@ -8,7 +8,6 @@ import com.chosinhvien.backend.media.common.ObjectRole;
 import com.chosinhvien.backend.media.common.UploadKind;
 import com.chosinhvien.backend.media.common.UploadStatus;
 import com.chosinhvien.backend.media.config.MediaUploadProperties;
-import com.chosinhvien.backend.media.dto.response.DownloadResponse;
 import com.chosinhvien.backend.media.dto.response.PresignedDownloadUrlResponse;
 import com.chosinhvien.backend.media.dto.response.ReferenceResponse;
 import com.chosinhvien.backend.media.entity.MediaObject;
@@ -18,7 +17,6 @@ import com.chosinhvien.backend.media.repository.MediaUploadRepository;
 import com.chosinhvien.backend.media.service.ListingFileDeliveryService;
 import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,7 +26,6 @@ import java.util.UUID;
  * Kiểm tra quyền tải và mở stream cho file tổng quát (PDF/Office/archive) đính kèm trong bài đăng.
  * Tách riêng transaction đọc DB (authorize) và thao tác stream I/O (open) để không giữ kết nối DB lâu.
  */
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Service
 @RequiredArgsConstructor
 public class ListingFileDeliveryServiceImpl implements ListingFileDeliveryService {
@@ -71,15 +68,6 @@ public class ListingFileDeliveryServiceImpl implements ListingFileDeliveryServic
 
         long size = object.getFileSize() != null ? object.getFileSize() : mediaUpload.getSourceSize();
         return new ReferenceResponse(mediaUpload.getFilename(), size, object.getBucket(), object.getObjectKey());
-    }
-
-    // Mở stream đọc file trực tiếp từ MinIO private ngoài transaction DB
-    @Override
-    public DownloadResponse open(ReferenceResponse referenceResponse) {
-        return new DownloadResponse(
-                referenceResponse.filename(),
-                referenceResponse.size(),
-                uploadObjectStorage.read(referenceResponse.bucket(), referenceResponse.key(), null));
     }
 
     @Override

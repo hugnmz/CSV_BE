@@ -85,37 +85,10 @@ export const chatAttachmentApi = {
     }
     return res.data.data;
   },
-  async upload(id: string, file: File, signal: AbortSignal, progress: (fraction: number) => void) {
-    const form = new FormData();
-    form.append('file', file);
-    return attachment(
-      (
-        await api.post<ApiResponse<unknown>>(`/chat/attachments/${id}/content`, form, {
-          signal,
-          timeout: 120000,
-          headers: { 'Content-Type': undefined },
-          onUploadProgress: (event) => {
-            if (event.total) progress(event.loaded / event.total);
-          },
-        })
-      ).data,
-    );
-  },
   async cancel(id: string, signal?: AbortSignal) {
     return attachment(
       (await api.delete<ApiResponse<unknown>>(`/chat/attachments/${id}`, { signal, timeout: 10000 })).data,
     );
-  },
-  async download(id: string, signal: AbortSignal): Promise<ArrayBuffer> {
-    const response = await api.get<ArrayBuffer>(`/chat/attachments/${id}/content`, {
-      signal,
-      timeout: 120000,
-      responseType: 'arraybuffer',
-    });
-    if (!(response.data instanceof ArrayBuffer) || response.data.byteLength > MAX_FILE_BYTES) {
-      throw new Error('INVALID_FILE_SIZE');
-    }
-    return response.data;
   },
 };
 

@@ -1,6 +1,6 @@
-import { chatAttachmentApi, MAX_FILE_BYTES, sha256, type ChatAttachment } from '../../api/chatAttachmentApi';
+import { chatAttachmentApi, type ChatAttachment } from '../../api/chatAttachmentApi';
 import { mediaUploadApi } from '../../api/mediaUploadApi';
-import { validateMediaFile, type UploadKind } from '../../types/media.types';
+import { validateMediaFile } from '../../types/media.types';
 import { optimizeListingImage } from '../media/mediaCrypto';
 import { directUploadClient } from '../media/DirectUploadClient';
 import { mediaStatusBus } from '../media/mediaStatusBus';
@@ -13,10 +13,6 @@ import { chatFileCache } from './ChatFileCache';
 
 const FALLBACK_VIDEO_POLL_MS = 5_000;
 const VIDEO_TIMEOUT_MS = 15 * 60_000;
-
-export function isChatMediaPipelineEnabled(): boolean {
-  return (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_MEDIA_PIPELINE_ENABLED === 'true';
-}
 
 /** App-scoped upload/download lifecycle; closing a chat window does not stop transfers. */
 export class ChatFileService {
@@ -58,18 +54,10 @@ export class ChatFileService {
 
   async send(conversationId: string, file: File): Promise<void> {
     if (!this.current() || !useChatRuntimeStore.getState().attachments) throw new Error('FILE_UNAVAILABLE');
-    const useNewPipeline = isChatMediaPipelineEnabled();
-    let mediaKind: UploadKind = 'FILE';
-    let declaredMime = file.type || 'application/octet-stream';
-
-    if (useNewPipeline) {
-      const check = validateMediaFile(file);
-      if (!check.ok) throw new Error('FILE_INVALID');
-      mediaKind = check.kind;
-      declaredMime = check.mimeType;
-    } else if (file.size > MAX_FILE_BYTES) {
-      throw new Error('FILE_TOO_LARGE');
-    }
+    const check = validateMediaFile(file);
+    if (!check.ok) throw new Error('FILE_INVALID');
+    const mediaKind = check.kind;
+    const declaredMime = check.mimeType;
 
     const id = crypto.randomUUID();
     const controller = new AbortController();
@@ -90,7 +78,7 @@ export class ChatFileService {
       filename: file.name,
       sizeBytes: file.size,
       direction: 'upload',
-      stage: useNewPipeline ? 'UPLOADING' : 'HASHING',
+      stage: 'UPLOADING',
       progress: 0,
       mediaKind,
       previewUrl,
@@ -109,77 +97,42 @@ export class ChatFileService {
     update({});
 
     try {
-      let metadata: ChatAttachment;
-      if (useNewPipeline) {
-        // Không tính SHA-256 trên trình duyệt; tiền nén nhẹ ảnh quá lớn (> 1920px hoặc > 1.5 MiB)
-        const uploadFile = mediaKind === 'IMAGE' ? await optimizeListingImage(file) : file;
-        if (!current()) return;
+      // Không tính SHA-256 trên trình duyệt; tiền nén nhẹ ảnh quá lớn (> 1920px hoặc > 1.5 MiB)
+      const uploadFile = mediaKind === 'IMAGE' ? await optimizeListingImage(file) : file;
+      if (!current()) return;
 
-        const sessionId = await this.ensureChatSession(conversationId, controller.signal);
-        const initRes = await mediaUploadApi.initUpload(
-          {
-            sessionId,
-            requestId: crypto.randomUUID(),
-            filename: uploadFile.name,
-            mimeType: uploadFile.type || declaredMime,
-            fileSize: uploadFile.size,
-            chatAttachmentId: id,
-          },
-          controller.signal,
-        );
-        pipelineUploadId = initRes.uploadId;
-        reserved = true;
+      const sessionId = await this.ensureChatSession(conversationId, controller.signal);
+      const initRes = await mediaUploadApi.initUpload(
+        {
+          sessionId,
+          requestId: crypto.randomUUID(),
+          filename: uploadFile.name,
+          mimeType: uploadFile.type || declaredMime,
+          fileSize: uploadFile.size,
+          chatAttachmentId: id,
+        },
+        controller.signal,
+      );
+      pipelineUploadId = initRes.uploadId;
+      reserved = true;
 
-        update({ filename: initRes.filename, sizeBytes: uploadFile.size, stage: 'UPLOADING', progress: 0 });
-        const creds = initRes.credentials ?? (await mediaUploadApi.getCredentials(initRes.uploadId, controller.signal));
-        await directUploadClient.upload(uploadFile, initRes.uploadId, creds, controller.signal, (progress) =>
-          update({ progress }),
-        );
+      update({ filename: initRes.filename, sizeBytes: uploadFile.size, stage: 'UPLOADING', progress: 0 });
+      const creds = initRes.credentials ?? (await mediaUploadApi.getCredentials(initRes.uploadId, controller.signal));
+      await directUploadClient.upload(uploadFile, initRes.uploadId, creds, controller.signal, (progress) =>
+        update({ progress }),
+      );
 
-        // Confirm: IMAGE & FILE trả READY ngay (0 polling); VIDEO đợi STOMP /user/queue/media-status
-        update({ stage: 'SCANNING', progress: 1 });
-        const confirmRes = await this.confirmWithRetry(initRes.uploadId, controller.signal);
-        if (confirmRes.status === 'PROCESSING') {
-          await this.waitForVideoStatus(initRes.uploadId, controller.signal, current);
-        } else if (confirmRes.status !== 'READY') {
-          throw new Error('FILE_REJECTED');
-        }
-
-        if (!current()) return;
-        metadata = await chatAttachmentApi.get(id, controller.signal);
-      } else {
-        const digest = await sha256(await file.arrayBuffer());
-        if (!current()) return;
-        const allowed = ['application/pdf', 'text/plain', 'image/png', 'image/jpeg', 'image/webp'];
-        metadata = await chatAttachmentApi.create(
-          conversationId,
-          {
-            id,
-            filename: file.name,
-            contentType: allowed.includes(file.type) ? file.type : 'application/octet-stream',
-            sizeBytes: file.size,
-            sha256: digest,
-          },
-          controller.signal,
-        );
-        reserved = true;
-        update({ filename: metadata.filename, stage: 'UPLOADING', attachment: metadata });
-        try {
-          metadata = await chatAttachmentApi.upload(id, file, controller.signal, (progress) => update({ progress }));
-        } catch (error) {
-          if (!current()) throw error;
-          metadata = await chatAttachmentApi.get(id, controller.signal);
-          if (metadata.state === 'PENDING_UPLOAD' || metadata.state === 'REJECTED') throw error;
-        }
-        update({ stage: 'SCANNING', progress: 1 });
-        const deadline = performance.now() + 180_000;
-        while (current() && metadata.state !== 'AVAILABLE') {
-          if (metadata.state === 'REJECTED' || metadata.state === 'CANCELLED') throw new Error('FILE_REJECTED');
-          if (performance.now() > deadline) throw new Error('FILE_SCAN_TIMEOUT');
-          await this.pause(1500, controller.signal);
-          metadata = await chatAttachmentApi.get(id, controller.signal);
-        }
+      // Confirm: IMAGE & FILE trả READY ngay (0 polling); VIDEO đợi STOMP /user/queue/media-status
+      update({ stage: 'SCANNING', progress: 1 });
+      const confirmRes = await this.confirmWithRetry(initRes.uploadId, controller.signal);
+      if (confirmRes.status === 'PROCESSING') {
+        await this.waitForVideoStatus(initRes.uploadId, controller.signal, current);
+      } else if (confirmRes.status !== 'READY') {
+        throw new Error('FILE_REJECTED');
       }
+
+      if (!current()) return;
+      const metadata: ChatAttachment = await chatAttachmentApi.get(id, controller.signal);
 
       if (!current()) return;
       if (metadata.conversationId !== conversationId || metadata.ownerId !== this.account) {
@@ -212,8 +165,6 @@ export class ChatFileService {
       if (reserved && !queued && this.lifecycle === lifecycle && this.current()) {
         if (pipelineUploadId) {
           void mediaUploadApi.cancelUpload(pipelineUploadId).catch(() => undefined);
-        } else {
-          void chatAttachmentApi.cancel(id).catch(() => undefined);
         }
       }
     }
@@ -239,22 +190,6 @@ export class ChatFileService {
     }
     useFileTransferStore.getState().remove(id);
     peerRuntime.cancelFile(id);
-  }
-
-  async download(id: string, signal: AbortSignal): Promise<{ attachment: ChatAttachment; bytes: ArrayBuffer }> {
-    const lifecycle = this.lifecycle;
-    if (!this.current() || !lifecycle) throw new Error('FILE_UNAVAILABLE');
-    const metadata = await chatAttachmentApi.get(id, signal);
-    if (metadata.state !== 'AVAILABLE') throw new Error('FILE_UNAVAILABLE');
-    let data = chatFileCache.get(metadata);
-    if (!data) {
-      data = await chatAttachmentApi.download(id, signal);
-      if (data.byteLength !== metadata.sizeBytes) throw new Error('FILE_HASH_MISMATCH');
-      if (metadata.sha256 && (await sha256(data)) !== metadata.sha256) throw new Error('FILE_HASH_MISMATCH');
-    }
-    if (this.lifecycle !== lifecycle || !this.current() || signal.aborted) throw new Error('SESSION_CHANGED');
-    chatFileCache.put(metadata, data);
-    return { attachment: metadata, bytes: data };
   }
 
   private async ensureChatSession(conversationId: string, signal: AbortSignal): Promise<string> {

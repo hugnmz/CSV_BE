@@ -92,7 +92,7 @@ public class CallSessionService {
         boolean directAllowed = !command.relayOnly();
         String sanitizedOffer = policy.sdp(command.sdpOffer(), command.mediaMode(), directAllowed);
 
-        CallSession created;
+        CallSession created = null;
         UUID glareWinningId = null;
         CallEndReason immediateEnd = null;
 
@@ -116,69 +116,57 @@ public class CallSessionService {
                 throw PeerCommandException.rateLimited();
             }
 
-            if (glareWinningId != null) {
-                return CallEvent.success(
-                        "GLARE_LOSE",
-                        command.requestId(),
-                        command.callId(),
-                        new GlareLosePayload(command.callId(), glareWinningId, command.conversationId())
-                );
+            if (glareWinningId == null && immediateEnd == null) {
+                SimpUser calleeUser = userRegistry.getUser(calleeId.toString());
+                if (calleeUser == null || calleeUser.getSessions().isEmpty()) {
+                    immediateEnd = CallEndReason.PEER_OFFLINE;
+                } else {
+                    created = new CallSession(
+                            command.callId(),
+                            command.conversationId(),
+                            callerId,
+                            callerName,
+                            callerStompId,
+                            calleeId,
+                            command.mediaMode(),
+                            directAllowed
+                    );
+                    registerSession(created);
+                    CallSession scheduled = created;
+                    scheduled.setTimer(scheduler.schedule(
+                            () -> handleTimeout(scheduled.getCallId()),
+                            Instant.now().plus(properties.getRingingTimeout())
+                    ));
+                }
             }
+        }
 
-            if (immediateEnd != null) {
-                CallSummaryPayload summary = historyRecorder.record(
-                        command.callId(),
-                        command.conversationId(),
-                        callerId,
-                        callerName,
-                        command.mediaMode(),
-                        immediateEnd,
-                        0L
-                );
+        if (glareWinningId != null) {
+            return CallEvent.success(
+                    "GLARE_LOSE",
+                    command.requestId(),
+                    command.callId(),
+                    new GlareLosePayload(command.callId(), glareWinningId, command.conversationId())
+            );
+        }
 
-                return CallEvent.success(
-                        "ENDED",
-                        command.requestId(),
-                        command.callId(),
-                        new EndedPayload(command.callId(), command.conversationId(), immediateEnd, 0L, summary)
-                );
-            }
-
-            SimpUser calleeUser = userRegistry.getUser(calleeId.toString());
-            if (calleeUser == null || calleeUser.getSessions().isEmpty()) {
-                CallSummaryPayload summary = historyRecorder.record(
-                        command.callId(),
-                        command.conversationId(),
-                        callerId,
-                        callerName,
-                        command.mediaMode(),
-                        CallEndReason.PEER_OFFLINE,
-                        0L
-                );
-
-                return CallEvent.success(
-                        "ENDED",
-                        command.requestId(),
-                        command.callId(),
-                        new EndedPayload(command.callId(), command.conversationId(), CallEndReason.PEER_OFFLINE, 0L, summary)
-                );
-            }
-
-            created = new CallSession(
+        if (immediateEnd != null) {
+            CallSummaryPayload summary = historyRecorder.record(
                     command.callId(),
                     command.conversationId(),
                     callerId,
                     callerName,
-                    callerStompId,
-                    calleeId,
                     command.mediaMode(),
-                    directAllowed
+                    immediateEnd,
+                    0L
             );
-            registerSession(created);
-            created.setTimer(scheduler.schedule(
-                    () -> handleTimeout(created.getCallId()),
-                    Instant.now().plus(properties.getRingingTimeout())
-            ));
+
+            return CallEvent.success(
+                    "ENDED",
+                    command.requestId(),
+                    command.callId(),
+                    new EndedPayload(command.callId(), command.conversationId(), immediateEnd, 0L, summary)
+            );
         }
 
         CallCredentials calleeCreds = turnCredentials.issueForCall(calleeId, directAllowed);

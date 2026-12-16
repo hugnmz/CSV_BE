@@ -12,7 +12,6 @@ import com.chosinhvien.backend.media.service.MediaUploadService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -28,7 +27,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/media")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Tag(name = "3. Media Upload Pipeline", description = "Khởi tạo, xác nhận và theo dõi trạng thái xử lý media/file")
 public class MediaUploadController {
 

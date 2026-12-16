@@ -11,7 +11,6 @@ import com.chosinhvien.backend.media.service.MultipartUploadService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -26,7 +25,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/media/{id}/multipart")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Tag(name = "3. Media Multipart Upload", description = "Quản lý tải lên phân mảnh (multipart) cho file lớn > 10 MiB")
 public class MultipartUploadController {
 

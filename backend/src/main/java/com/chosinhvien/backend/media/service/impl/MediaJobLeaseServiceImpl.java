@@ -16,7 +16,6 @@ import com.chosinhvien.backend.media.service.ChatUploadBridge;
 import com.chosinhvien.backend.media.service.MediaJobLeaseService;
 import com.chosinhvien.backend.media.service.MediaStatusNotifier;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,7 +35,6 @@ import java.util.stream.Collectors;
  * - Đẩy STOMP /user/queue/media-status sau khi commit READY / REJECTED / FAILED.
  */
 @Service
-@ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
 public class MediaJobLeaseServiceImpl implements MediaJobLeaseService {
 
     private static final int MAX_ATTEMPTS = 4;

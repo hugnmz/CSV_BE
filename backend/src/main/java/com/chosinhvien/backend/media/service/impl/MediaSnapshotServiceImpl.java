@@ -6,7 +6,6 @@ import com.chosinhvien.backend.media.exception.MediaException;
 import com.chosinhvien.backend.media.service.MediaSnapshotService;
 import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -23,7 +22,6 @@ import java.util.HexFormat;
  */
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
 public class MediaSnapshotServiceImpl implements MediaSnapshotService {
 
     private final UploadObjectStorage storage;

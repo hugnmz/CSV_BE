@@ -4,7 +4,6 @@ import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -13,7 +12,6 @@ import org.springframework.context.annotation.Configuration;
  * Ảnh và File tổng quát đã chuyển sang Fast-Path đồng bộ (không qua RabbitMQ).
  */
 @Configuration
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class MediaRabbitConfiguration {
 
     public static final String EXCHANGE = "media.jobs";
@@ -59,7 +57,6 @@ public class MediaRabbitConfiguration {
     }
 
     @Bean("mediaListenerFactory")
-    @ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
     public SimpleRabbitListenerContainerFactory mediaListenerFactory(ConnectionFactory factory) {
         SimpleRabbitListenerContainerFactory containerFactory = new SimpleRabbitListenerContainerFactory();
         containerFactory.setConnectionFactory(factory);
@@ -72,7 +69,6 @@ public class MediaRabbitConfiguration {
     }
 
     @Bean("mediaConsumerQueues")
-    @ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
     public String[] mediaConsumerQueues() {
         return new String[]{VIDEO_QUEUE};
     }

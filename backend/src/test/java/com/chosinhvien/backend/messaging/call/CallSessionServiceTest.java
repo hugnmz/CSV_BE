@@ -167,4 +167,51 @@ class CallSessionServiceTest {
                 any(Long.class)
         );
     }
+
+    @Test
+    void recordsPeerOfflineHistoryOutsideMonitorLock() throws Exception {
+        UUID callerId = UUID.randomUUID();
+        UUID calleeId = UUID.randomUUID();
+        UUID conversationId = UUID.randomUUID();
+        UUID callId = UUID.randomUUID();
+        UUID otherCaller = UUID.randomUUID();
+        UUID otherCallId = UUID.randomUUID();
+
+        when(accessCache.verifyAndGetPartner(callerId, conversationId)).thenReturn(calleeId);
+        when(userRegistry.getUser(calleeId.toString())).thenReturn(null);
+
+        java.util.concurrent.CountDownLatch insideRecorder = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowRecorderExit = new java.util.concurrent.CountDownLatch(1);
+
+        when(historyRecorder.record(eq(callId), eq(conversationId), eq(callerId), eq("User A"),
+                eq(CallMediaMode.AUDIO), eq(CallEndReason.PEER_OFFLINE), eq(0L)))
+                .thenAnswer(invocation -> {
+                    insideRecorder.countDown();
+                    assertThat(allowRecorderExit.await(3, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    return null;
+                });
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<CallEvent> offlineInvite = pool.submit(() -> service.invite(
+                    callerId,
+                    "User A",
+                    "stomp-a1",
+                    new InviteCommand(UUID.randomUUID(), callId, conversationId, CallMediaMode.AUDIO, false, VALID_VIDEO_SDP.replace("m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 127.0.0.1", ""))
+            ));
+
+            assertThat(insideRecorder.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            // Trong lúc historyRecorder đang chạy, lời gọi khác vào monitor không được phép bị block.
+            CallEvent otherEnd = service.end(otherCaller, "stomp-other", new EndCommand(UUID.randomUUID(), otherCallId, CallEndReason.CANCELLED));
+            assertThat(otherEnd.type()).isEqualTo("ACK");
+
+            allowRecorderExit.countDown();
+            CallEvent result = offlineInvite.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(result.type()).isEqualTo("ENDED");
+        } finally {
+            allowRecorderExit.countDown();
+            pool.shutdownNow();
+        }
+    }
 }

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Paperclip, RefreshCw, X } from 'lucide-react';
 import { useFileTransferStore, type FileStage } from '../../stores/fileTransferStore';
 import { useChatRuntimeStore } from '../../stores/chatRuntimeStore';
-import { chatFileService, isChatMediaPipelineEnabled } from '../../service/chat/ChatFileService';
+import { chatFileService } from '../../service/chat/ChatFileService';
 import { peerRuntime } from '../../service/chat/PeerRuntime';
-import { chatAttachmentApi, MAX_FILE_BYTES, type ChatAttachment } from '../../api/chatAttachmentApi';
+import { chatAttachmentApi, type ChatAttachment } from '../../api/chatAttachmentApi';
 import { validateMediaFile } from '../../types/media.types';
 import CircularUploadProgress from '../media/CircularUploadProgress';
 import ChatImageLightbox from './ChatImageLightbox';
@@ -36,10 +36,7 @@ export function ChatFileButton({ conversationId }: { conversationId: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   if (!enabled) return null;
-  const newPipeline = isChatMediaPipelineEnabled();
-  const limitHint = newPipeline
-    ? 'Chọn ảnh (10 MiB), video (100 MiB) hoặc tài liệu (20 MiB)'
-    : 'Chọn file, tối đa 10 MiB';
+  const limitHint = 'Chọn ảnh (10 MiB), video (100 MiB) hoặc tài liệu (20 MiB)';
 
   return (
     <div>
@@ -56,14 +53,9 @@ export function ChatFileButton({ conversationId }: { conversationId: string }) {
           setError('');
           if (!files.length) return;
           for (const file of files) {
-            if (newPipeline) {
-              const check = validateMediaFile(file);
-              if (!check.ok) {
-                setError(check.message);
-                continue;
-              }
-            } else if (file.size > MAX_FILE_BYTES) {
-              setError('File không được lớn hơn 100 MiB.');
+            const check = validateMediaFile(file);
+            if (!check.ok) {
+              setError(check.message);
               continue;
             }
             void chatFileService.send(conversationId, file).catch(() =>

@@ -18,7 +18,6 @@ import com.chosinhvien.backend.listing.repository.MarketPostRepository;
 import com.chosinhvien.backend.media.service.MediaAvatarBindingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -38,7 +37,7 @@ public class AccountServiceImpl implements AccountService {
     private final UserRepository userRepository;
     private final SchoolRepository schoolRepository;
     private final MarketPostRepository marketPostRepository;
-    private final ObjectProvider<MediaAvatarBindingService> mediaAvatarBindingServiceProvider;
+    private final MediaAvatarBindingService mediaAvatarBindingService;
 
     @Override
     @Transactional(readOnly = true)
@@ -93,11 +92,7 @@ public class AccountServiceImpl implements AccountService {
         }
 
         if (request.avatarMediaAssetId() != null) {
-            MediaAvatarBindingService bindingService = mediaAvatarBindingServiceProvider.getIfAvailable();
-            if (bindingService == null) {
-                throw new BadRequestException("Chức năng tải ảnh đại diện hiện đang tạm tắt");
-            }
-            String resolvedAvatarUrl = bindingService.bindAvatar(user.getId(), request.avatarMediaAssetId());
+            String resolvedAvatarUrl = mediaAvatarBindingService.bindAvatar(user.getId(), request.avatarMediaAssetId());
             user.setAvatarUrl(resolvedAvatarUrl);
         }
 

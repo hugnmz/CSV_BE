@@ -28,12 +28,8 @@ import com.chosinhvien.backend.listing.dto.response.MarketPostDetailResponse;
 import com.chosinhvien.backend.listing.dto.response.MarketPostSummaryResponse;
 import com.chosinhvien.backend.listing.entity.*;
 import com.chosinhvien.backend.listing.service.CategoryService;
-import com.chosinhvien.backend.media.common.MediaStatus;
-import com.chosinhvien.backend.media.entity.MediaAsset;
-import com.chosinhvien.backend.media.repository.MediaAssetRepository;
 import com.chosinhvien.backend.media.service.ListingMediaLifecycleService;
 import com.chosinhvien.backend.media.service.MediaListingBindingService;
-import org.springframework.beans.factory.ObjectProvider;
 import com.chosinhvien.backend.listing.mapper.ListingMapper;
 import com.chosinhvien.backend.listing.repository.*;
 import com.chosinhvien.backend.listing.service.ElasticsearchSyncService;
@@ -71,7 +67,6 @@ public class ListingServiceImpl implements ListingService {
     private final UserRepository userRepository;
     private final SchoolRepository schoolRepository;
     private final LocationRepository locationRepository;
-    private final MediaAssetRepository mediaAssetRepository;
     private final MarketPostRepository marketPostRepository;
     private final ListingMapper listingMapper;
     private final RedisViewCountService redisViewCountService;
@@ -79,8 +74,8 @@ public class ListingServiceImpl implements ListingService {
     private final ElasticsearchOperations elasticsearchOperations;
     private final CommentRepository commentRepository;
     private final CategoryService categoryService;
-    private final ObjectProvider<MediaListingBindingService> mediaListingBindingServiceProvider;
-    private final ObjectProvider<ListingMediaLifecycleService> listingMediaLifecycleServiceProvider;
+    private final MediaListingBindingService mediaListingBindingService;
+    private final ListingMediaLifecycleService listingMediaLifecycleService;
 
 
     @Override
@@ -145,50 +140,11 @@ public class ListingServiceImpl implements ListingService {
             marketPost.setTextbookDetail(detail);
         }
 
-        // 9. Gán media (tối đa 15 ảnh/video/file)
-        MediaListingBindingService bindingService = mediaListingBindingServiceProvider.getIfAvailable();
-        MarketPost savedPost;
-        if (bindingService != null) {
-            // Pipeline media mới: lưu bài đăng trước để có postId rồi khóa SESSION -> UPLOAD và gắn media
-            savedPost = marketPostRepository.saveAndFlush(marketPost);
-            List<UUID> requestedIds = request.getMediaAssetIds() != null ? request.getMediaAssetIds() : List.of();
-            bindingService.replace(savedPost, currUser.getId(), requestedIds);
-            savedPost = marketPostRepository.save(savedPost);
-        } else {
-            // Luồng MVP cũ khi app.media.enabled=false
-            if (request.getMediaAssetIds() != null && !request.getMediaAssetIds().isEmpty()) {
-                if (request.getMediaAssetIds().size() > 15) {
-                    throw new BadRequestException("Tối đa 15 tệp media cho mỗi tin đăng");
-                }
-                List<MediaAsset> assets = mediaAssetRepository.findAllByIdIn(request.getMediaAssetIds());
-                if (assets.size() != request.getMediaAssetIds().size()) {
-                    throw new BadRequestException("Một hoặc nhiều media asset không tồn tại");
-                }
-                // BR: Phải là trạng thái READY và chính chủ upload
-                for (MediaAsset asset : assets) {
-                    if (asset.getStatus() != MediaStatus.READY) {
-                        throw new BadRequestException("Media '" + asset.getOriginalName() + "' chưa hoàn tất upload");
-                    }
-                    if (!asset.getUploadedBy().getId().equals(currUser.getId())) {
-                        throw new UnauthorizedException("Bạn không có quyền sử dụng media của người dùng khác");
-                    }
-                }
-
-                Map<UUID, MediaAsset> assetMap = assets.stream().collect(Collectors.toMap(MediaAsset::getId, a -> a));
-                Set<MarketPostMedia> mediaSet = new HashSet<>();
-                for (int i = 0; i < request.getMediaAssetIds().size(); i++) {
-                    UUID mediaId = request.getMediaAssetIds().get(i);
-                    mediaSet.add(MarketPostMedia.builder()
-                            .id(new MarketPostMediaId())
-                            .marketPost(marketPost)
-                            .mediaAsset(assetMap.get(mediaId))
-                            .sortOrder(i)
-                            .build());
-                }
-                marketPost.setMediaList(mediaSet);
-            }
-            savedPost = marketPostRepository.save(marketPost);
-        }
+        // 9. Gán media (tối đa 15 ảnh/video/file): lưu bài đăng trước để có postId rồi khóa SESSION -> UPLOAD và gắn media
+        MarketPost savedPost = marketPostRepository.saveAndFlush(marketPost);
+        List<UUID> requestedIds = request.getMediaAssetIds() != null ? request.getMediaAssetIds() : List.of();
+        mediaListingBindingService.replace(savedPost, currUser.getId(), requestedIds);
+        savedPost = marketPostRepository.save(savedPost);
 
         // 10. Sync ES bất đồng bộ sau khi lưu PostgreSQL
         elasticsearchSyncService.indexPost(savedPost);
@@ -284,11 +240,8 @@ public class ListingServiceImpl implements ListingService {
     @Transactional
     public MarketPostDetailResponse updateListing(UUID id, UpdateMarketPostRequest request, UserPrincipal currentUser) {
 
-        MediaListingBindingService bindingService = mediaListingBindingServiceProvider.getIfAvailable();
-        // Khóa bài đăng trước SESSION -> UPLOAD khi pipeline media mới đang bật để đảm bảo thứ tự khóa
-        MarketPost post = (bindingService != null
-                ? marketPostRepository.lockForMedia(id)
-                : marketPostRepository.findById(id))
+        // Khóa bài đăng trước SESSION -> UPLOAD để đảm bảo thứ tự khóa
+        MarketPost post = marketPostRepository.lockForMedia(id)
                 .orElseThrow(() -> new NotFoundException("MarketPost", "id", id));
 
         // BR-07: Kiểm tra quyền sở hữu (dùng seller.id chứ không phải post.id)
@@ -324,9 +277,9 @@ public class ListingServiceImpl implements ListingService {
             }
         }
 
-        // Cập nhật danh sách và thứ tự media nếu client gửi lên khi pipeline media mới đang bật
-        if (bindingService != null && request.getMediaAssetIds() != null) {
-            bindingService.replace(post, currentUser.getId(), request.getMediaAssetIds());
+        // Cập nhật danh sách và thứ tự media nếu client gửi lên
+        if (request.getMediaAssetIds() != null) {
+            mediaListingBindingService.replace(post, currentUser.getId(), request.getMediaAssetIds());
         }
 
         MarketPost updated = marketPostRepository.save(post);
@@ -339,28 +292,7 @@ public class ListingServiceImpl implements ListingService {
     @Override
     @Transactional
     public void deleteListing(UUID id, UserPrincipal currentUser) {
-        // Khi pipeline media mới bật, dùng ListingMediaLifecycleService để chặn xóa bài có giao dịch và dọn media
-        ListingMediaLifecycleService lifecycleService = listingMediaLifecycleServiceProvider.getIfAvailable();
-        if (lifecycleService != null) {
-            lifecycleService.delete(id, currentUser);
-            return;
-        }
-
-        MarketPost post = marketPostRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("MarketPost", "id", id));
-
-        boolean isAdmin = currentUser.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
-        if (!post.getSeller().getId().equals(currentUser.getId()) && !isAdmin) {
-            throw new UnauthorizedException("Bạn không có quyền xóa tin đăng này (BR-07)");
-        }
-
-        // BR-05: Soft Delete — chuyển sang HIDDEN
-        post.setStatus(MarketPostStatus.HIDDEN);
-        MarketPost saved = marketPostRepository.save(post);
-
-        // BUG FIX: Sync status HIDDEN sang ES để bài không còn hiện trên search
-        elasticsearchSyncService.indexPost(saved);
+        listingMediaLifecycleService.delete(id, currentUser);
     }
 
 

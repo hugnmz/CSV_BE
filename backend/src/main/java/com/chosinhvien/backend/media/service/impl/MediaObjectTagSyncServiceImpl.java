@@ -5,7 +5,6 @@ import com.chosinhvien.backend.media.service.MediaObjectTagSyncService;
 import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -23,7 +22,6 @@ import java.util.concurrent.Executors;
 @Component
 @Slf4j
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class MediaObjectTagSyncServiceImpl implements MediaObjectTagSyncService {
 
     private final UploadObjectStorage storage;

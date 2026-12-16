@@ -16,7 +16,6 @@ import com.chosinhvien.backend.media.service.MediaFilePolicy;
 import com.chosinhvien.backend.media.service.UploadAuthorization;
 import com.chosinhvien.backend.media.service.UploadInitStore;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,7 +32,6 @@ import java.util.stream.Collectors;
  * - Hỗ trợ sourceSha256 tùy chọn (null) để client không phải hash file lớn trên trình duyệt.
  */
 @Service
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class UploadInitStoreImpl implements UploadInitStore {
 
     private static final long SINGLE_POST_THRESHOLD_BYTES = 10L * 1024 * 1024;

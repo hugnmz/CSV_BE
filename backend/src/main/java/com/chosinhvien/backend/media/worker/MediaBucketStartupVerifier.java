@@ -5,7 +5,6 @@ import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
@@ -14,7 +13,6 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class MediaBucketStartupVerifier implements ApplicationRunner {
 
     private final UploadObjectStorage storage;

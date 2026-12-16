@@ -21,8 +21,6 @@ import java.util.List;
 import java.util.UUID;
 
 /** Gắn media vào tin nhắn chat và xóa tag status=temp trên S3 sau khi commit. */
-@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression(
-        "${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Service
 @RequiredArgsConstructor
 public class MediaChatBindingServiceImpl implements MediaChatBindingService {

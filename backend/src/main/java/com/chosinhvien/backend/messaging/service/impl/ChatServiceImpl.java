@@ -2,7 +2,6 @@ package com.chosinhvien.backend.messaging.service.impl;
 
 import com.chosinhvien.backend.common.http.CursorPageResponse;
 import com.chosinhvien.backend.common.security.UserPrincipal;
-import com.chosinhvien.backend.messaging.config.ChatAttachmentProperties;
 import com.chosinhvien.backend.messaging.dto.request.CreateConversationRequest;
 import com.chosinhvien.backend.messaging.dto.response.ChatCapabilitiesResponse;
 import com.chosinhvien.backend.messaging.dto.response.ChatMessageResponse;
@@ -21,7 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class ChatServiceImpl implements ChatService {
     private final MessageQueryService queryService;
     private final ConversationService conversationService;
-    private final ChatAttachmentProperties attachmentProperties;
 
     @Override
     @Transactional(readOnly = true)
@@ -68,7 +66,7 @@ public class ChatServiceImpl implements ChatService {
                 1,
                 true,
                 true,
-                attachmentProperties.isEnabled(),
+                true,
                 true
         );
     }

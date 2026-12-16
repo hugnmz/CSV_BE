@@ -3,7 +3,7 @@ name: csv-prod
 networks:
   internal_net:
     internal: true   # Mạng nội bộ cô lập cho DB, Cache, Search, Queue
-  edge_net:          # Mạng có egress Internet cho Caddy (443), Backend (S3/OAuth), ClamAV (freshclam)
+  edge_net:          # Mạng có egress Internet cho Caddy (443), Backend (S3/OAuth)
 
 services:
   caddy:
@@ -41,10 +41,6 @@ services:
       SPRING_PROFILES_ACTIVE: prod
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65.0"
       CHAT_ATTACHMENT_BUCKET: ${MEDIA_PRIVATE_BUCKET}
-      CHAT_SCANNER_HOST: clamav
-      CHAT_SCANNER_PORT: "3310"
-      MEDIA_SCANNER_HOST: clamav
-      MEDIA_SCANNER_PORT: "3310"
       MEDIA_WORKER_KIND: all
       SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE: correlated
       SPRING_RABBITMQ_PUBLISHER_RETURNS: "true"
@@ -173,33 +169,10 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  clamav:
-    image: clamav/clamav:1.5.4
-    container_name: csv-clamav
-    restart: unless-stopped
-    volumes:
-      - clamav_prod_data:/var/lib/clamav
-    networks:
-      - internal_net
-      - edge_net     # Cần egress để freshclam tải virus database (không publish cổng host)
-    healthcheck:
-      test: ["CMD", "clamdcheck.sh"]
-      interval: 15s
-      timeout: 10s
-      retries: 30
-      start_period: 150s
-    mem_limit: 1536m
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
 volumes:
   postgres_prod_data:
   redis_prod_data:
   es_prod_data:
   rabbitmq_prod_data:
-  clamav_prod_data:
   caddy_data:
   caddy_config:

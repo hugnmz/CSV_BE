@@ -8,7 +8,6 @@ import com.chosinhvien.backend.media.exception.MediaException;
 import com.chosinhvien.backend.media.service.ImageFastPathProcessor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -33,7 +32,6 @@ import java.util.concurrent.TimeUnit;
 @Component
 @Slf4j
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class LibvipsImageProcessorImpl implements ImageFastPathProcessor {
 
     private static final int DISPLAY_MAX_EDGE = 1920;

@@ -14,7 +14,6 @@ import com.chosinhvien.backend.media.service.*;
 import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -36,7 +35,6 @@ import java.util.stream.Stream;
  */
 @Service
 @Slf4j
-@ConditionalOnProperty(name = "app.media.worker-enabled", havingValue = "true")
 public class MediaJobProcessorImpl implements MediaJobProcessor {
 
     private final MediaJobLeaseService leaseService;

@@ -4,7 +4,6 @@ import com.chosinhvien.backend.media.dto.response.MediaStatusEvent;
 import com.chosinhvien.backend.media.service.MediaStatusNotifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -16,7 +15,6 @@ import java.util.UUID;
 @Component
 @Slf4j
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 public class StompMediaStatusNotifier implements MediaStatusNotifier {
 
     public static final String USER_MEDIA_STATUS_QUEUE = "/queue/media-status";

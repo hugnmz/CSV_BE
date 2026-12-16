@@ -21,7 +21,6 @@ import com.chosinhvien.backend.media.storage.UploadObjectStorage;
 import com.chosinhvien.backend.media.storage.impl.UploadObjectStorageImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -38,7 +37,6 @@ import java.util.UUID;
  */
 @Service
 @Slf4j
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class MultipartUploadServiceImpl implements MultipartUploadService {
 
     private final UploadAuthorization authorization;

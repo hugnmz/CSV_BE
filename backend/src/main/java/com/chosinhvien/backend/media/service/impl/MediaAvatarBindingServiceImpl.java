@@ -16,7 +16,6 @@ import com.chosinhvien.backend.media.service.MediaAvatarBindingService;
 import com.chosinhvien.backend.media.service.MediaObjectTagSyncService;
 import com.chosinhvien.backend.media.service.MediaUrlResolver;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -27,7 +26,6 @@ import java.util.stream.Collectors;
 /**
  * Gắn ảnh đại diện dùng chung pipeline Media Upload (batch lock không N+1 + đồng bộ tag S3 status=temp).
  */
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Service
 @RequiredArgsConstructor
 public class MediaAvatarBindingServiceImpl implements MediaAvatarBindingService {

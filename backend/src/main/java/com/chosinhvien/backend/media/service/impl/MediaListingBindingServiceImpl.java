@@ -28,8 +28,6 @@ import java.util.stream.Collectors;
  * Gắn/gỡ media dùng chung cho tạo, cập nhật, xóa bài đăng.
  * Đã tối ưu hoàn toàn bằng batch query (không còn N+1) và đồng bộ tag S3 status=temp ở afterCommit.
  */
-@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression(
-        "${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Service
 @RequiredArgsConstructor
 public class MediaListingBindingServiceImpl implements MediaListingBindingService {

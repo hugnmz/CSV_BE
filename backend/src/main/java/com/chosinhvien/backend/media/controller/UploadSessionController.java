@@ -7,7 +7,6 @@ import com.chosinhvien.backend.media.dto.response.UploadSessionResponse;
 import com.chosinhvien.backend.media.service.UploadSessionService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -21,7 +20,6 @@ import java.util.UUID;
 @RestController
 @RequiredArgsConstructor
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 @Tag(name = "3. Media Upload Sessions", description = "Tạo, gia hạn heartbeat và hủy phiên upload")
 public class UploadSessionController {
 

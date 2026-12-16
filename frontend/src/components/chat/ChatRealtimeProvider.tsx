@@ -9,6 +9,7 @@ import { chatOutboxService } from '../../service/chat/ChatOutboxService';
 import { ChatQuerySynchronizer } from '../../service/chat/ChatQuerySynchronizer';
 import { chatKeys } from '../../service/chat/chatKeys';
 import { peerRuntime } from '../../service/chat/PeerRuntime';
+import { chatSyncBus } from '../../service/chat/ChatSyncBus';
 import { chatFileService } from '../../service/chat/ChatFileService';
 import { callManager } from '../../service/chat/CallManager';
 
@@ -75,6 +76,13 @@ export function ChatRealtimeProvider({ children }: PropsWithChildren) {
       },
       () => chatOutboxService.reconnect()
     );
+  }, [accountId, sessionVersion]);
+
+  useEffect(() => {
+    if (!accountId) return;
+    return chatSyncBus.onNudge(event => {
+      chatOutboxService.syncConversation(event.conversationId, event.latestSequence);
+    });
   }, [accountId, sessionVersion]);
 
   useEffect(() => {

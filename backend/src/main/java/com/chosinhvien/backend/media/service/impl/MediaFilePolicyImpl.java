@@ -5,7 +5,6 @@ import com.chosinhvien.backend.media.config.MediaUploadProperties;
 import com.chosinhvien.backend.media.exception.MediaException;
 import com.chosinhvien.backend.media.service.MediaFilePolicy;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.text.Normalizer;
@@ -15,7 +14,6 @@ import java.util.Set;
 /**
  * Triển khai chính sách domain thuần (không chứa DB/Storage I/O): dùng chung ở bước init và bước worker kiểm dịch.
  */
-@ConditionalOnProperty(name = "app.media.enabled", havingValue = "true")
 @Component
 @RequiredArgsConstructor
 public class MediaFilePolicyImpl implements MediaFilePolicy {

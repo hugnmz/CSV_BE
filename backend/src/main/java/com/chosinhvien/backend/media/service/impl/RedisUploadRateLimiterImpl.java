@@ -5,7 +5,6 @@ import com.chosinhvien.backend.media.exception.MediaException;
 import com.chosinhvien.backend.media.service.UploadRateLimiter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -19,7 +18,6 @@ import java.util.UUID;
 @Component
 @Slf4j
 @RequiredArgsConstructor
-@ConditionalOnExpression("${app.media.enabled:false} and ${app.media.api-enabled:true}")
 public class RedisUploadRateLimiterImpl implements UploadRateLimiter {
 
     private static final String KEY_PREFIX = "media:upload:rpm:";
