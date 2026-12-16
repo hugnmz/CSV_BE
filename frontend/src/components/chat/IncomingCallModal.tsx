@@ -60,10 +60,10 @@ export const IncomingCallModal: React.FC = () => {
           <span className="text-xs leading-relaxed text-slate-600">
             <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              Ẩn địa chỉ IP của tôi
+              Tăng cường quyền riêng tư
             </span>
-            <span className="block text-[11px] text-slate-500">
-              Chuyển tiếp qua máy chủ Relay (bảo mật hơn với người lạ).
+            <span className="block text-xs text-slate-500">
+              Bảo vệ thông tin kết nối cho cuộc gọi này.
             </span>
           </span>
         </label>

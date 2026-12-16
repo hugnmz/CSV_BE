@@ -217,7 +217,7 @@ export default function ListingDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="max-w-5xl mx-auto px-4 py-8 space-y-6">
+      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
         <Skeleton className="h-6 w-32" />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7">
@@ -279,7 +279,7 @@ export default function ListingDetailPage() {
   const canEdit = isOwnPost && post.status !== 'SOLD' && post.status !== 'DELETED';
 
   return (
-    <div className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 py-6 font-sans text-slate-800 space-y-6">
+    <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 font-sans text-slate-800 sm:px-6 lg:px-8 space-y-6">
       {/* Breadcrumb & Chia sẻ */}
       <div className="flex items-center justify-between pb-3 border-b border-slate-200/80">
         <div className="flex items-center gap-2 text-xs text-slate-500 truncate">
@@ -341,9 +341,9 @@ export default function ListingDetailPage() {
       )}
 
       {/* Nội dung chính 2 cột */}
-      <main className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+      <main className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-8">
         {/* Cột trái: Media + Mô tả + Bình luận */}
-        <section className="lg:col-span-7 space-y-5">
+        <section className="min-w-0 space-y-5">
           {/* Gallery */}
           <div className="space-y-3">
             <div className="relative bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs group">
@@ -569,7 +569,7 @@ export default function ListingDetailPage() {
         </section>
 
         {/* Cột phải: Giá, Hành động & Người bán (sticky trên desktop) */}
-        <aside className="lg:col-span-5 space-y-5 lg:sticky lg:top-20">
+        <aside className="min-w-0 space-y-5 lg:sticky lg:top-20">
           <div className="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
             <div>
               <div className="flex items-center gap-2 mb-2 flex-wrap">

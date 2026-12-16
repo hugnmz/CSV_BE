@@ -39,6 +39,8 @@ public class ConversationAccessCache {
             throw new ChatCommandException(ChatErrorCode.FORBIDDEN);
         }
         long now = nanoClock.getAsLong();
+
+        // lấy thông tin cuộc hội thoại
         ConversationParticipants entry = cache.get(conversationId);
 
         if (entry == null || entry.expiresAtNanos() <= now) {
@@ -46,6 +48,8 @@ public class ConversationAccessCache {
                     .orElseThrow(() -> new ChatCommandException(ChatErrorCode.FORBIDDEN));
 
             evictIfFull(now);
+
+            //  gia hạn
             entry = new ConversationParticipants(
                     conversation.getBuyer().getId(),
                     conversation.getSeller().getId(),
@@ -61,6 +65,7 @@ public class ConversationAccessCache {
         return entry.partnerOf(accountId);
     }
 
+    // check lru evictation
     private void evictIfFull(long now) {
         if (cache.size() < MAX_ENTRIES) {
             return;

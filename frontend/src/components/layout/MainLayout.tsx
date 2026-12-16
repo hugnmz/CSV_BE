@@ -7,24 +7,29 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ChatBoxModal } from '../chat/ChatBoxModal';
 import { ConversationDrawer } from '../chat/ConversationDrawer';
 import { CallViewport } from '../chat/CallViewport';
+import { useAuth } from '../../hooks/useAuth';
+import { authApi } from '../../api/authApi';
 
 export default function MainLayout() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { clearAuth } = useAuth();
 
   const currentKeyword = searchParams.get('q') ?? '';
 
   const handleSearchChange = (keyword: string) => {
+    const trimmed = keyword.trim();
     if (window.location.pathname === '/') {
-      if (keyword.trim()) {
-        setSearchParams({ q: keyword.trim() });
+      if (trimmed) {
+        setSearchParams({ q: trimmed });
       } else {
         setSearchParams({});
       }
     } else {
-      navigate(`/?q=${encodeURIComponent(keyword.trim())}`);
+      navigate(trimmed ? `/?q=${encodeURIComponent(trimmed)}` : '/');
     }
   };
 
@@ -33,12 +38,28 @@ export default function MainLayout() {
     setIsCreateModalOpen(false);
   };
 
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await authApi.logout();
+    } catch {
+      // Vẫn xóa phiên cục bộ nếu kết nối bị gián đoạn
+    } finally {
+      clearAuth();
+      setIsLoggingOut(false);
+      navigate('/login', { replace: true });
+    }
+  };
+
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900 selection:bg-orange-500 selection:text-white">
+    <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900 selection:bg-orange-600 selection:text-white">
       <Header
         searchKeyword={currentKeyword}
         onSearchChange={handleSearchChange}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
+        onLogout={() => void handleLogout()}
+        isLoggingOut={isLoggingOut}
       />
 
       <div className="flex flex-1 flex-col">

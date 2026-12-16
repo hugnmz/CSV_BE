@@ -10,14 +10,14 @@ import CircularUploadProgress from '../media/CircularUploadProgress';
 import ChatImageLightbox from './ChatImageLightbox';
 
 const labels: Record<FileStage, string> = {
-  HASHING: 'Đang chuẩn bị',
-  UPLOADING: 'Đang tải lên',
-  SCANNING: 'Đang tối ưu hóa',
+  HASHING: 'Đang tải...',
+  UPLOADING: 'Đang tải...',
+  SCANNING: 'Đang tải...',
   QUEUED: 'Đã gửi tệp',
-  OFFERED: 'Có file được gửi tới',
+  OFFERED: 'Có tệp gửi đến',
   WAITING: 'Đang chờ nhận',
-  TRANSFERRING: 'Đang truyền P2P',
-  COMPLETE: 'Đã truyền xong',
+  TRANSFERRING: 'Đang gửi tệp',
+  COMPLETE: 'Đã gửi xong',
   CANCELLED: 'Đã hủy',
   FAILED: 'Chưa gửi được',
 };

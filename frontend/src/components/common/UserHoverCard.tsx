@@ -31,6 +31,7 @@ export const UserHoverCard: React.FC<UserHoverCardProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isStartingChat, setIsStartingChat] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -84,17 +85,14 @@ export const UserHoverCard: React.FC<UserHoverCardProps> = ({
 
     try {
       setIsStartingChat(true);
+      setChatError(null);
       const conversation = await chatApi.getOrCreateConversation({
         partnerId: userId,
       });
       openChat(conversation);
       setIsOpen(false);
-    } catch (err: unknown) {
-      console.error('Không thể khởi tạo cuộc trò chuyện:', err);
-      const errorMsg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-        'Không thể mở tin nhắn lúc này. Vui lòng thử lại!';
-      alert(errorMsg);
+    } catch {
+      setChatError('Không thể mở tin nhắn lúc này.');
     } finally {
       setIsStartingChat(false);
     }
@@ -162,14 +160,14 @@ export const UserHoverCard: React.FC<UserHoverCardProps> = ({
             </div>
           </div>
 
-          {/* Action Buttons kiểu Facebook */}
-          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-2">
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2 border-t border-slate-100 pt-2.5">
             <Link
               to={`/users/${userId}`}
               onClick={() => setIsOpen(false)}
-              className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-200/80"
             >
-              <UserIcon className="w-3.5 h-3.5" />
+              <UserIcon className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{isSelf ? 'Hồ sơ của bạn' : 'Hồ sơ'}</span>
             </Link>
 
@@ -178,17 +176,23 @@ export const UserHoverCard: React.FC<UserHoverCardProps> = ({
                 type="button"
                 onClick={handleStartChat}
                 disabled={isStartingChat}
-                className="flex-1 py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-semibold text-xs shadow-xs shadow-orange-500/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-60 active:scale-95"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-orange-700 disabled:opacity-60"
               >
                 {isStartingChat ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 ) : (
-                  <MessageCircle className="w-3.5 h-3.5" />
+                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>Nhắn tin</span>
               </button>
             )}
           </div>
+
+          {chatError && (
+            <p role="alert" className="mt-2 text-xs text-rose-600">
+              {chatError}
+            </p>
+          )}
         </div>
       )}
     </div>

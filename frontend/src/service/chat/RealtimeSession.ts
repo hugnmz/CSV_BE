@@ -6,6 +6,7 @@ import { chatSyncBus } from './ChatSyncBus';
 import { mediaStatusBus } from '../media/mediaStatusBus';
 import { useChatRuntimeStore } from '../../stores/chatRuntimeStore';
 
+// refresh token trước 30s
 function isJwtExpiringSoon(token: string, skewSeconds = 30): boolean {
   try {
     const parts = token.split('.');

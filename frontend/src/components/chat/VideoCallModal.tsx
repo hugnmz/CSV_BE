@@ -11,7 +11,6 @@ import {
   Shield,
   Video,
   VideoOff,
-  Wifi,
   X,
 } from 'lucide-react';
 import { useCallStore } from '../../stores/callStore';
@@ -87,23 +86,22 @@ const InCallChatPanel: React.FC<InCallChatPanelProps> = ({ conversationId, partn
 
   return (
     <aside className="flex h-full w-full flex-col border-t border-slate-200/80 bg-white/95 md:w-[340px] md:border-t-0 md:border-l lg:w-[360px] xl:w-[390px]">
-      <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-b from-white to-slate-50/70 px-4 py-3">
+      <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-4 py-3">
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-bold text-slate-900">Trò chuyện 1-1</h3>
-          <p className="truncate text-[11px] text-slate-500">Đang chat P2P với {partnerName}</p>
+          <h3 className="truncate text-sm font-bold text-slate-900">Tin nhắn</h3>
+          <p className="truncate text-xs text-slate-500">{partnerName}</p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Đóng khung chat trong cuộc gọi"
-          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-orange-500"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      <div className="border-b border-slate-100 px-4 py-1.5">
-        <PeerControls conversationId={conversationId} />
+        <div className="flex items-center gap-1">
+          <PeerControls conversationId={conversationId} />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng khung chat"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 space-y-2.5 overflow-y-auto bg-slate-50/60 p-3.5">
@@ -303,25 +301,10 @@ export const VideoCallModal: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="truncate text-sm font-bold text-slate-900 sm:text-base">{partnerName}</h2>
-                {phase === 'CONNECTED' && transportType !== 'unknown' && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      transportType === 'relay'
-                        ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : 'border border-blue-200 bg-blue-50 text-blue-700'
-                    }`}
-                  >
-                    {transportType === 'relay' ? (
-                      <>
-                        <Shield className="h-3 w-3" aria-hidden="true" />
-                        Relay ẩn IP
-                      </>
-                    ) : (
-                      <>
-                        <Wifi className="h-3 w-3" aria-hidden="true" />
-                        P2P Trực tiếp
-                      </>
-                    )}
+                {phase === 'CONNECTED' && transportType === 'relay' && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                    <Shield className="h-3 w-3" aria-hidden="true" />
+                    Chế độ riêng tư
                   </span>
                 )}
               </div>

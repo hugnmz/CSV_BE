@@ -1,16 +1,13 @@
 interface CircularUploadProgressProps {
   /** Tiến trình 0..1 khi đang tải lên */
   progress: number;
-  /** True khi đang xử lý ở server (confirm/remux) để hiển thị vòng xoay mềm */
+  /** True khi hiển thị vòng xoay vô định */
   indeterminate?: boolean;
   size?: number;
   strokeWidth?: number;
   label?: string;
 }
 
-/**
- * Vòng xoay tiến trình SVG phủ trực tiếp lên ảnh/video đang upload (dùng chung cho Listing, Avatar và Chat).
- */
 export default function CircularUploadProgress({
   progress,
   indeterminate = false,
@@ -29,7 +26,7 @@ export default function CircularUploadProgress({
   return (
     <div
       role="progressbar"
-      aria-label={label || (indeterminate ? 'Đang xử lý media' : `Đang tải lên ${pct}%`)}
+      aria-label={label || (indeterminate ? 'Đang tải' : `Đang tải ${pct}%`)}
       aria-valuenow={indeterminate ? undefined : pct}
       aria-valuemin={0}
       aria-valuemax={100}

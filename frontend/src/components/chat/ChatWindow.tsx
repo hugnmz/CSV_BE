@@ -128,54 +128,47 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ conversation, onMinimize
   };
 
   return (
-    <div className="pointer-events-auto flex h-[min(560px,calc(100vh-5.5rem))] w-[348px] max-w-[calc(100vw-2rem)] shrink-0 flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white/95 text-slate-900 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.16),0_6px_20px_-6px_rgba(15,23,42,0.06)] ring-1 ring-white backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-200 lg:w-[376px] xl:w-[396px]">
-      <div className="shrink-0 border-b border-slate-200/80 bg-gradient-to-b from-white via-white to-slate-50/85 px-3.5 py-3">
+    <div className="pointer-events-auto flex h-[min(560px,calc(100vh-5rem))] w-[calc(100vw-1rem)] shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-xl sm:w-[376px] xl:w-[396px]">
+      <div className="shrink-0 border-b border-slate-200/80 bg-white px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="relative shrink-0">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-tr from-orange-500 via-amber-500 to-orange-400 text-xs font-bold text-white shadow-sm ring-2 ring-white">
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-orange-600 text-xs font-bold text-white">
                 {conversation.partnerName.charAt(0).toUpperCase()}
               </div>
               <span
                 className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${
-                  isConnected ? 'bg-emerald-500' : 'bg-rose-400'
+                  isConnected ? 'bg-emerald-500' : 'bg-slate-300'
                 }`}
-                title={isConnected ? 'Đang trực tuyến' : 'Mất kết nối'}
+                title={isConnected ? 'Đang hoạt động' : 'Đang kết nối'}
               />
             </div>
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h3 className="truncate text-xs font-bold tracking-tight text-slate-900 sm:text-[13px]">
-                  {conversation.partnerName}
-                </h3>
-                <span className="shrink-0 rounded-full border border-orange-200/80 bg-orange-50 px-1.5 py-0.5 text-[9px] font-semibold text-orange-600">
-                  Sinh viên
-                </span>
-              </div>
-              <p className="flex items-center gap-1 text-[10px] font-medium text-slate-500">
+              <h3 className="truncate text-sm font-bold tracking-tight text-slate-900">
+                {conversation.partnerName}
+              </h3>
+              <p className="text-xs text-slate-500">
                 {isConnected ? (
-                  <span className="flex items-center gap-1 text-emerald-600">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    Sẵn sàng P2P
-                  </span>
+                  <span className="text-emerald-600">Đang hoạt động</span>
                 ) : (
-                  <span className="text-slate-400">Đang kết nối lại…</span>
+                  <span>Đang kết nối...</span>
                 )}
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5">
+            <PeerControls conversationId={conversationId} />
             {callEnabled && (
               <>
                 <button
                   type="button"
                   disabled={!canStartCall}
                   onClick={() => handleCall('AUDIO')}
-                  aria-label="Gọi thoại 1-1"
-                  title={canStartCall ? 'Gọi thoại 1-1' : 'Đang bận hoặc chưa kết nối'}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-600 transition-all hover:bg-emerald-50 hover:text-emerald-600 focus-visible:outline-2 focus-visible:outline-orange-500 disabled:pointer-events-none disabled:opacity-40"
+                  aria-label="Gọi thoại"
+                  title={canStartCall ? 'Gọi thoại' : 'Chưa sẵn sàng'}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-600 disabled:pointer-events-none disabled:opacity-40"
                 >
                   <Phone className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -183,9 +176,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ conversation, onMinimize
                   type="button"
                   disabled={!canStartCall}
                   onClick={() => handleCall('VIDEO')}
-                  aria-label="Gọi video 1-1"
-                  title={canStartCall ? 'Gọi video 1-1' : 'Đang bận hoặc chưa kết nối'}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-600 transition-all hover:bg-orange-50 hover:text-orange-600 focus-visible:outline-2 focus-visible:outline-orange-500 disabled:pointer-events-none disabled:opacity-40"
+                  aria-label="Gọi video"
+                  title={canStartCall ? 'Gọi video' : 'Chưa sẵn sàng'}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-orange-50 hover:text-orange-600 disabled:pointer-events-none disabled:opacity-40"
                 >
                   <Video className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -195,26 +188,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ conversation, onMinimize
               type="button"
               onClick={onMinimize}
               aria-label="Thu nhỏ khung chat"
-              title="Thu nhỏ thành thanh mini"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-orange-500"
+              title="Thu nhỏ"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
             >
-              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Minimize2 className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Đóng khung chat"
-              title="Đóng cuộc trò chuyện này"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-orange-500"
+              title="Đóng"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
-      </div>
-
-      <div className="shrink-0 border-b border-slate-100 bg-white px-3.5 py-1.5">
-        <PeerControls conversationId={conversationId} />
       </div>
 
       <div
@@ -352,8 +341,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ conversation, onMinimize
                 }
               }
             }}
-            placeholder={isConnected ? 'Nhập tin nhắn trao đổi…' : 'Đang offline · Tin sẽ tự gửi khi có mạng…'}
-            className="w-full bg-transparent py-1 pr-9 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+            placeholder="Nhập tin nhắn…"
+            className="min-h-9 w-full bg-transparent py-1 pr-10 text-base text-slate-800 placeholder:text-slate-400 focus:outline-none sm:text-sm"
           />
           <button
             type="submit"

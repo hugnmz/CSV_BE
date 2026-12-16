@@ -29,6 +29,9 @@ import {
   EmptyState,
   Price,
   StatusBadge,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } from '../components/ui';
 
 function ProfileSkeleton() {
@@ -141,7 +144,7 @@ export default function ProfilePage() {
       ];
 
   return (
-    <div className="flex-1 max-w-4xl mx-auto w-full px-4 sm:px-6 py-6 font-sans space-y-5">
+    <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 lg:px-8 space-y-5">
       {/* Breadcrumb */}
       <div className="flex items-center gap-2 text-xs text-slate-500 pb-2 border-b border-slate-200/80">
         <Link
@@ -251,28 +254,21 @@ export default function ProfilePage() {
 
       {/* Tab & Danh sách tin đăng */}
       <div className="space-y-4">
-        <div className="flex items-center gap-1.5 border-b border-slate-200/80 pb-2">
-          {tabs.map((tab) => {
-            const active = effectiveStatus === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setActiveStatus(tab.key);
-                  setListingPage(0);
-                }}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-orange-500 text-white shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
+        <Tabs
+          value={effectiveStatus}
+          onValueChange={(value) => {
+            setActiveStatus(value as ProfileTabStatus);
+            setListingPage(0);
+          }}
+        >
+          <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
+            {tabs.map((tab) => (
+              <TabsTrigger key={tab.key} value={tab.key} className="text-xs sm:text-sm">
                 {tab.label} ({tab.count})
-              </button>
-            );
-          })}
-        </div>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
 
         {loadingListings ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">

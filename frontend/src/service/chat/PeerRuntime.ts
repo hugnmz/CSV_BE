@@ -100,14 +100,21 @@ export class PeerRuntime {
     void (async () => {
       try {
         if ('locks' in navigator) {
+
+          // các tab tranh nhau giữ web lock
           await navigator.locks.request(`chat-owner:${accountId}`, { signal: controller.signal }, async () => {
+
+            // tab bị đóng thì retunr
             if (controller.signal.aborted) return;
+
             // Chỉ khởi tạo browser group khi đang giữ Web Lock.
             const key = `csv-chat-owner-group:${accountId}`;
             let groupId: string | null = null;
             try {
               groupId = localStorage.getItem(key);
-              if (!isUuid(groupId)) { groupId = crypto.randomUUID(); localStorage.setItem(key, groupId); }
+              if (!isUuid(groupId)) { groupId = crypto.randomUUID();
+                localStorage.setItem(key, groupId);
+              }
             } catch { groupId = FALLBACK_GROUP; }
             await this.serveOwner(controller, groupId);
           });
@@ -139,7 +146,11 @@ export class PeerRuntime {
       const registered = parseOwnerState(response.payload);
       acquired = registered.owner;
       if (controller.signal.aborted || !this.current()) return;
-      this.owner = acquired; this.leaseUntil = sentAt + acquired.leaseMillis - 1000;
+
+      this.owner = acquired;
+
+      // thời gian hết hạn từ lúc sentAt
+      this.leaseUntil = sentAt + acquired.leaseMillis - 1000;
       if (!this.isOwner()) throw new Error('PEER_LEASE_EXPIRED');
       const manager = new PeerConnectionManager(() => this.owner,
         () => this.ownerLifecycle === controller && this.isOwner(), controller.signal,
@@ -148,6 +159,8 @@ export class PeerRuntime {
       usePeerStore.setState({ owner: true, directEnabled: acquired.directEnabled });
       this.onWake?.();
       manager.reconcile(registered.links, sentAt); this.warm(manager);
+
+      // kiểm tra tín hiệu có bị ngắt ko và bắn heartbeat để gia hạn lease
       while (!controller.signal.aborted && this.current()) {
         await this.pause(acquired.heartbeatMillis, controller.signal);
         if (!this.isOwner()) throw new Error('PEER_LEASE_EXPIRED');

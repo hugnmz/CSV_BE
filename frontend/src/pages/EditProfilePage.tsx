@@ -213,21 +213,21 @@ export default function EditProfilePage() {
           </div>
 
           {isUploadingAvatar && (
-            <span className="text-[11px] text-orange-600 font-medium">
-              {latestAvatarItem?.stage === 'PROCESSING'
-                ? 'Đang kiểm tra ảnh...'
-                : `Đang tải lên (${latestAvatarItem?.progress ?? 0}%)...`}
+            <span className="text-xs font-medium text-orange-600">
+              {latestAvatarItem?.stage === 'UPLOADING'
+                ? `Đang tải ảnh (${Math.round((latestAvatarItem.progress ?? 0) * 100)}%)...`
+                : 'Đang tải ảnh...'}
             </span>
           )}
           {readyAvatarAssetId && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Ảnh mới sẵn sàng</span>
             </span>
           )}
           {isAvatarFailed && (
-            <span className="text-[11px] text-rose-600">
-              {latestAvatarItem?.errorMessage || 'Tải ảnh thất bại'}
+            <span className="text-xs text-rose-600">
+              Không thể tải ảnh này. Vui lòng chọn ảnh khác.
             </span>
           )}
         </div>
@@ -244,7 +244,7 @@ export default function EditProfilePage() {
             minLength={2}
             maxLength={100}
             required
-            className="w-full border border-slate-200 focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+            className="min-h-11 w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
             placeholder="Tên của bạn"
           />
         </div>
@@ -255,7 +255,7 @@ export default function EditProfilePage() {
           <select
             value={schoolId}
             onChange={(e) => setSchoolId(e.target.value)}
-            className="w-full border border-slate-200 focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 bg-white outline-none transition-all cursor-pointer"
+            className="min-h-11 w-full cursor-pointer rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 outline-none transition-colors focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
           >
             <option value="">Chưa chọn trường</option>
             {schools.map((s) => (

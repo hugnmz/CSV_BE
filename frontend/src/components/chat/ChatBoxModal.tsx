@@ -19,8 +19,8 @@ export const ChatBoxModal: React.FC = () => {
 
   return (
     <div
-      aria-label="Thanh trò chuyện đa nhiệm"
-      className="fixed bottom-0 right-4 z-50 flex flex-row-reverse items-end gap-3 pointer-events-none max-w-[calc(100vw-2rem)] overflow-x-auto pb-4 pt-2 px-1"
+      aria-label="Khung trò chuyện"
+      className="pointer-events-none fixed bottom-0 right-2 z-50 flex max-w-[calc(100vw-1rem)] flex-row-reverse items-end gap-3 overflow-x-auto px-1 pb-3 pt-2 sm:right-4 sm:max-w-[calc(100vw-2rem)] sm:pb-4"
     >
       {activeChats.map((chat) =>
         chat.isMinimized ? (

@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Clock, Inbox, MessageSquare, X } from 'lucide-react';
+import { ChevronRight, Clock, Inbox, MessageSquare } from 'lucide-react';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui';
 import { chatApi } from '../../api/chatApi';
 import { useChatStore } from '../../stores/chatStore';
 import type { Conversation } from '../../types/chat.types';
@@ -49,50 +50,31 @@ export const ConversationDrawer: React.FC = () => {
       );
   }, [serverConversations, realtimeMessages, unread]);
 
-  if (!isDrawerOpen) return null;
-
   const handleSelectConversation = (conv: Conversation) => {
     openChat(conv);
+    setDrawerOpen(false);
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden animate-in fade-in duration-200">
-      <div
-        className="absolute inset-0 bg-slate-900/20 backdrop-blur-xs transition-opacity"
-        onClick={() => setDrawerOpen(false)}
-      />
-
-      <div className="fixed inset-y-0 right-0 flex max-w-full pl-10">
-        <div className="flex w-screen max-w-md flex-col border-l border-slate-200/90 bg-white/95 text-slate-900 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.22)] ring-1 ring-white backdrop-blur-2xl">
-          <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-b from-white to-slate-50/85 p-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-200/80 bg-orange-50 text-orange-600">
-                <MessageSquare className="h-4 w-4" aria-hidden="true" />
-              </div>
-              <div>
-                <h2 className="flex items-center gap-2 text-sm font-bold tracking-tight text-slate-900">
-                  <span>Hộp Thư Trao Đổi</span>
-                  {conversations.length > 0 && (
-                    <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                      {conversations.length}
-                    </span>
-                  )}
-                </h2>
-                <p className="text-[11px] text-slate-500">Trò chuyện & gọi video trực tiếp 1-1</p>
-              </div>
+    <Sheet open={isDrawerOpen} onOpenChange={setDrawerOpen}>
+      <SheetContent side="right" className="p-0">
+        <SheetHeader className="bg-white">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-orange-200 bg-orange-50 text-orange-600">
+              <MessageSquare className="h-4 w-4" aria-hidden="true" />
             </div>
-
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(false)}
-              aria-label="Đóng hộp thư"
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+            <SheetTitle className="flex items-center gap-2 text-base">
+              <span>Tin nhắn</span>
+              {conversations.length > 0 && (
+                <span className="rounded-full bg-orange-600 px-2 py-0.5 text-xs font-semibold text-white">
+                  {conversations.length}
+                </span>
+              )}
+            </SheetTitle>
           </div>
+        </SheetHeader>
 
-          <div className="flex-1 space-y-2 overflow-y-auto bg-slate-50/60 p-3">
+        <div className="flex-1 space-y-2 overflow-y-auto bg-slate-50/60 p-3">
             {isLoading && (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-500">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
@@ -151,8 +133,7 @@ export const ConversationDrawer: React.FC = () => {
               </button>
             ))}
           </div>
-        </div>
-      </div>
-    </div>
+      </SheetContent>
+    </Sheet>
   );
 };

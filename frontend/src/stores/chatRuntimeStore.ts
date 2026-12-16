@@ -56,6 +56,7 @@ function compact(messages: ChatViewMessage[]): ChatViewMessage[] {
   return [...resolved, ...unresolved];
 }
 
+// thực hiện gửi ngay khi người dùng send với status QUEUEd
 export const useChatRuntimeStore = create<ChatRuntimeState>(set => ({
   accountId: null,
   connection: 'IDLE',

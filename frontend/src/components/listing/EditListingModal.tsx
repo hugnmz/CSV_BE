@@ -1,8 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Loader2, RefreshCw, Save, X } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw, Save } from 'lucide-react';
 import { listingApi } from '../../api/listingApi';
 import type { MarketPostDetail } from '../../types/listing.types';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Textarea,
+} from '../ui';
 
 interface EditListingModalProps {
   isOpen: boolean;
@@ -20,15 +29,6 @@ export default function EditListingModal({ isOpen, post, onClose }: EditListingM
   const [edition, setEdition] = useState(post.textbookDetail?.edition ?? '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isVersionConflict, setIsVersionConflict] = useState(false);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
 
   const updateMutation = useMutation({
     mutationFn: () =>
@@ -53,15 +53,17 @@ export default function EditListingModal({ isOpen, post, onClose }: EditListingM
       onClose();
     },
     onError: (err: unknown) => {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-        'Không thể cập nhật tin đăng.';
-      setErrorMsg(msg);
-      setIsVersionConflict(msg.includes('BR-08') || msg.toLowerCase().includes('tải lại'));
+      const raw =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? '';
+      const conflict = raw.includes('BR-08') || raw.toLowerCase().includes('tải lại');
+      setIsVersionConflict(conflict);
+      setErrorMsg(
+        conflict
+          ? 'Tin đăng vừa được cập nhật ở nơi khác. Vui lòng tải lại trước khi lưu.'
+          : 'Không thể cập nhật tin đăng lúc này. Vui lòng thử lại.',
+      );
     },
   });
-
-  if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,38 +76,25 @@ export default function EditListingModal({ isOpen, post, onClose }: EditListingM
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Chỉnh sửa tin đăng"
-      onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !updateMutation.isPending) onClose();
+      }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <h2 className="text-sm font-bold text-slate-900">Chỉnh sửa tin đăng</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+      <DialogContent className="max-w-lg p-0">
+        <DialogHeader>
+          <DialogTitle>Chỉnh sửa tin đăng</DialogTitle>
+        </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="space-y-4 p-5 sm:p-6">
           {errorMsg && (
             <div
               role="alert"
-              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start justify-between gap-2"
+              className="flex items-start justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700"
             >
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{errorMsg}</span>
               </div>
               {isVersionConflict && (
@@ -115,108 +104,107 @@ export default function EditListingModal({ isOpen, post, onClose }: EditListingM
                     void queryClient.invalidateQueries({ queryKey: ['listing-detail', post.id] });
                     onClose();
                   }}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-semibold flex-shrink-0 cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 font-semibold text-rose-700"
                 >
-                  <RefreshCw className="w-3 h-3" />
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   <span>Tải lại</span>
                 </button>
               )}
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Tiêu đề</label>
-            <input
+          <div className="space-y-1.5">
+            <label htmlFor="edit-title" className="block text-sm font-semibold text-slate-700">
+              Tiêu đề <span className="text-rose-500">*</span>
+            </label>
+            <Input
+              id="edit-title"
               type="text"
+              required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              required
-              maxLength={255}
-              className="w-full border border-slate-200 focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Giá mong muốn (VNĐ)
+          <div className="space-y-1.5">
+            <label htmlFor="edit-price" className="block text-sm font-semibold text-slate-700">
+              Giá bán (VNĐ)
             </label>
-            <input
+            <Input
+              id="edit-price"
               type="number"
               min={0}
-              step={1000}
               value={price}
               onChange={(e) => setPrice(Number(e.target.value))}
-              className="w-full border border-slate-200 focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none"
             />
           </div>
 
           {post.category?.isTextbook && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-orange-50/50 border border-orange-200/60">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Mã môn</label>
-                <input
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <label htmlFor="edit-course" className="block text-xs font-semibold text-slate-700">
+                  Mã môn học
+                </label>
+                <Input
+                  id="edit-course"
                   type="text"
                   value={courseCode}
                   onChange={(e) => setCourseCode(e.target.value)}
-                  placeholder="IT3011"
-                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-orange-400"
                 />
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Giảng viên</label>
-                <input
+              <div className="space-y-1.5">
+                <label htmlFor="edit-lecturer" className="block text-xs font-semibold text-slate-700">
+                  Giảng viên
+                </label>
+                <Input
+                  id="edit-lecturer"
                   type="text"
                   value={lecturerName}
                   onChange={(e) => setLecturerName(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-orange-400"
                 />
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Phiên bản</label>
-                <input
+              <div className="space-y-1.5">
+                <label htmlFor="edit-edition" className="block text-xs font-semibold text-slate-700">
+                  Tái bản
+                </label>
+                <Input
+                  id="edit-edition"
                   type="text"
                   value={edition}
                   onChange={(e) => setEdition(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-orange-400"
                 />
               </div>
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Mô tả</label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
+          <div className="space-y-1.5">
+            <label htmlFor="edit-desc" className="block text-sm font-semibold text-slate-700">
+              Mô tả <span className="text-rose-500">*</span>
+            </label>
+            <Textarea
+              id="edit-desc"
               required
               rows={4}
-              className="w-full border border-slate-200 focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none resize-y"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-            >
+          <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+            <Button variant="outline" disabled={updateMutation.isPending} onClick={onClose}>
               Hủy
-            </button>
-            <button
-              type="submit"
-              disabled={updateMutation.isPending}
-              className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
+            </Button>
+            <Button type="submit" disabled={updateMutation.isPending}>
               {updateMutation.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
-                <Save className="w-3.5 h-3.5" />
+                <Save className="h-4 w-4" aria-hidden="true" />
               )}
-              <span>Lưu thay đổi</span>
-            </button>
+              <span>{updateMutation.isPending ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
+            </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

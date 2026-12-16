@@ -70,7 +70,11 @@ public class ChatIngestServiceImpl implements ChatIngestService {
                 throw new ChatCommandException(ChatErrorCode.INVALID_CONTENT);
             }
             String content = ChatMessageValidator.normalize(request.content());
+
+            // tạo messageid
             UUID clientMessageId = ChatMessageValidator.clientId(request.clientMessageId());
+
+            // kiểm tra cuộc hội thoại còn hiệu lực hay ko
             accessCache.verifyAndGetPartner(senderId, request.conversationId());
 
             if (request.attachmentId() != null) {
@@ -110,6 +114,8 @@ public class ChatIngestServiceImpl implements ChatIngestService {
         publishAndConfirm(List.of(envelope));
     }
 
+
+    // public các message vao que
     private void publishAndConfirm(List<ChatPersistEnvelope> envelopes) {
         List<CorrelationData> correlations = new ArrayList<>(envelopes.size());
 
@@ -129,6 +135,8 @@ public class ChatIngestServiceImpl implements ChatIngestService {
                 String routingKey = ChatRabbitConfiguration.queueName(shard);
                 CorrelationData correlation = new CorrelationData(envelope.clientMessageId().toString());
                 correlations.add(correlation);
+
+                // gửi vào queue
                 rabbitTemplate.send(ChatRabbitConfiguration.EXCHANGE, routingKey, message, correlation);
             }
 

@@ -55,6 +55,8 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
                     || item.content().isBlank()) {
                 continue;
             }
+
+            // loại các tín nhắn trùng
             deduplicated.putIfAbsent(
                     new BatchDedupKey(item.conversationId(), item.senderId(), item.clientMessageId()),
                     item
@@ -65,6 +67,7 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
             return 0;
         }
 
+        // gom toàn bộ tin nhắn hợp lệ vòa treemap (sắp xếp theo UUID đẻ nếu 2 worker cùng xử lí 1 map thì 2 worker sẽ lock lần lượt)
         Map<UUID, List<ChatPersistEnvelope>> grouped = new TreeMap<>();
         for (ChatPersistEnvelope item : deduplicated.values()) {
             grouped.computeIfAbsent(item.conversationId(), ignored -> new ArrayList<>()).add(item);
@@ -84,6 +87,8 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
             Conversation conversation = conversationOpt.get();
 
             List<ChatPersistEnvelope> items = entry.getValue();
+
+            // chống trùng. chỉ dữ lại tin nhắn chưa có clientMessagedId
             Set<UUID> existingClientIds = findExistingClientIds(conversationId, items);
             List<ChatPersistEnvelope> fresh = items.stream()
                     .filter(item -> !existingClientIds.contains(item.clientMessageId()))
@@ -93,6 +98,7 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
                 continue;
             }
 
+            // tọa mwois chatcounter hoặc lấy cái lassequence
             ChatCounter counter = counterRepository.findById(conversationId)
                     .orElseGet(() -> ChatCounter.builder()
                             .conversationId(conversationId)
@@ -105,6 +111,8 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
             }
 
             Instant latestAt = Instant.EPOCH;
+
+            // tăng dần số index  cho từng tin nhắn mới
             for (int index = 0; index < fresh.size(); index++) {
                 ChatPersistEnvelope envelope = fresh.get(index);
                 long sequence = baseSequence + index + 1;
@@ -115,6 +123,8 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
                 }
             }
 
+
+            // update latest sequence
             long latestSequence = baseSequence + fresh.size();
             counter.setLastSequence(latestSequence);
             counterRepository.save(counter);
@@ -150,6 +160,7 @@ public class ChatBatchPersistenceServiceImpl implements ChatBatchPersistenceServ
             }
         }
 
+        // sau khi commit thì bắn noti cho cả 2
         for (Map.Entry<UUID, Long> entry : conversationLatestSequences.entrySet()) {
             UUID conversationId = entry.getKey();
             List<UUID> recipients = conversationParticipants.get(conversationId);
